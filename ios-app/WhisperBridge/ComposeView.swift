@@ -1,38 +1,6 @@
 import SwiftUI
 import WhisperBridgeCore
 
-/// A window keeps its unsent text through navigation and folding, in memory only.
-@MainActor
-final class Draft: ObservableObject {
-    @Published var text = ""
-    @Published var enterAfter = false
-    @Published var sending = false
-    @Published var result: BridgeClient.Result?
-
-    func send(to profile: Profile, mode: String) async {
-        let key = BridgeClient.keyNames[mode] != nil
-        let payload = key ? "" : text
-        guard profile.isConfigured, !sending,
-              key || !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        sending = true
-        result = nil
-        defer { sending = false }
-        let enter = mode == "type" && enterAfter
-        let response: BridgeClient.Result
-        if profile.transport == .bluetooth {
-            response = await BluetoothBridge.shared.send(
-                text: payload, mode: mode, enterAfter: enter, token: profile.token)
-        } else {
-            response = await BridgeClient.live.sendText(
-                host: profile.host, port: profile.port, text: payload, mode: mode,
-                token: profile.token, enterAfter: enter)
-        }
-        // Typing the next sentence while the receiver replies must never erase it.
-        if response.ok, mode == "type", text == payload { text = "" }
-        result = .init(ok: response.ok, message: "\(profile.displayName) · \(response.message)")
-    }
-}
-
 struct ComposeView: View {
     @EnvironmentObject private var profiles: ProfileStore
     @EnvironmentObject private var theme: ThemeStore
@@ -42,6 +10,7 @@ struct ComposeView: View {
     @Binding var showSettings: Bool
     @State private var scanning = false
     @State private var wide = false
+    @AppStorage(VoiceCleanup.preferenceKey) private var voiceCleanup = true
     @FocusState private var editing: Bool
     @ObservedObject private var link = BluetoothBridge.shared
 
@@ -193,13 +162,24 @@ struct ComposeView: View {
                 destination(active)
                 Divider()
             }
-            HStack {
-                Text("Draft").font(.headline)
-                Spacer()
-                if !draft.text.isEmpty {
-                    Text("\(draft.text.count) characters")
-                        .font(.footnote.monospacedDigit()).foregroundStyle(colors.textSecondary)
+            let header = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 10))
+            header {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Draft").font(.headline)
+                    if !draft.text.isEmpty {
+                        Text("\(draft.text.count) characters")
+                            .font(.footnote.monospacedDigit()).foregroundStyle(colors.textSecondary)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Toggle("Voice Cleanup", isOn: $voiceCleanup)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true)
+                    .frame(minHeight: 44)
+                    .disabled(draft.sending)
+                    .accessibilityIdentifier("voiceCleanup")
+                    .accessibilityHint("Clean up the draft on this device when you send. Off sends it verbatim.")
             }
             TextField("Draft", text: $draft.text, prompt: Text("Type or dictate…").foregroundStyle(colors.textSecondary), axis: .vertical)
                 .accessibilityLabel("Draft")
@@ -211,6 +191,10 @@ struct ComposeView: View {
                 .background(colors.input, in: .rect(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(editing ? accent : colors.border, lineWidth: 1))
             if paired {
+                if voiceCleanup, let reason = VoiceCleanup.unavailableReason {
+                    Text("\(reason). Send will use Verbatim.")
+                        .font(.footnote).foregroundStyle(colors.textSecondary)
+                }
                 Toggle("Press Enter after sending", isOn: $draft.enterAfter)
                     .font(.subheadline).frame(minHeight: 44).disabled(draft.sending)
                 let actions = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
@@ -219,8 +203,13 @@ struct ComposeView: View {
                         actions {
                             Button { send("type") } label: {
                                 HStack {
-                                    if draft.sending { ProgressView() }
-                                    else { Label("Send", systemImage: "arrow.up.circle.fill").foregroundStyle(accent.readableInk) }
+                                    if draft.sending {
+                                        ProgressView().tint(accent.readableInk)
+                                        Text(draft.phase == .cleaning ? "Cleaning…" : "Sending…")
+                                            .foregroundStyle(accent.readableInk)
+                                    } else {
+                                        Label("Send", systemImage: "arrow.up.circle.fill").foregroundStyle(accent.readableInk)
+                                    }
                                 }
                                 .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                             }
@@ -263,6 +252,7 @@ struct ComposeView: View {
 
     private func send(_ mode: String) {
         guard let active else { return }
-        Task { await draft.send(to: active, mode: mode) }
+        let clean = voiceCleanup
+        Task { await draft.send(to: active, mode: mode, voiceCleanup: clean) }
     }
 }

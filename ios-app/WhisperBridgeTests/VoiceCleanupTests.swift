@@ -1,0 +1,167 @@
+import XCTest
+@testable import WhisperBridge
+import WhisperBridgeCore
+
+final class VoiceCleanupTests: XCTestCase {
+    func testPermittedEdits() {
+        XCTAssertTrue(VoiceCleanup.accepts("Can you check Whisper Bridge on the M5 Air?",
+                                           for: "um can you can you check Whisper Bridge on the M5 Air"))
+        XCTAssertTrue(VoiceCleanup.accepts("Please call at 3:30. Keep $450.", for: "uh please call at 3:30 keep $450"))
+        XCTAssertTrue(VoiceCleanup.accepts("Please send this.", for: "please please send this"))
+        XCTAssertTrue(VoiceCleanup.accepts("Đừng gửi tin nhắn.", for: "đừng gửi tin nhắn"))
+    }
+
+    func testRejectsChangedMeaningOrGeneratedReply() {
+        let text = "don't send Maya $450 at 3:30"
+        for edit in ["", "Send Maya $450 at 3:30.", "Don't send Mia $450 at 3:30.",
+                     "Don't send Maya $45 at 3:30.", "Don't send Maya $450 at 3:03.",
+                     "Don't send Maya $450 at 3:30.\nOK", "I'll do that now.", "Don't send $450 to Maya at 3:30."] {
+            XCTAssertFalse(VoiceCleanup.accepts(edit, for: text), edit)
+        }
+        XCTAssertFalse(VoiceCleanup.accepts("Order 4.", for: "order 4 4"))
+        XCTAssertFalse(VoiceCleanup.accepts("Set it to 5.", for: "set it to .5"))
+        XCTAssertFalse(VoiceCleanup.accepts("Open env.", for: "open .env"))
+    }
+
+    func testFormattedAndOversizeDraftsBypassGeneration() async throws {
+        let cleaner = VoiceCleanup { _ in XCTFail("Should not run the model"); return "" }
+        for text in ["just\nwait", "reply to a@example.org", "https://example.org/v2", "123 456",
+                     "use " + String(repeating: "x", count: 4096), "$ echo hello", "run `pwd`"] {
+            let output = try await cleaner.prepare(text)
+            XCTAssertEqual(output.text, text)
+            XCTAssertNotNil(output.fallback)
+        }
+    }
+
+    func testDeadlineKeepsExactOriginal() async throws {
+        let cleaner = VoiceCleanup(generate: { _ in try await Task.sleep(for: .seconds(3)); return "Late" },
+                                   timeout: .milliseconds(20))
+        let output = try await cleaner.prepare(" um please wait ")
+        XCTAssertEqual(output.text, " um please wait ")
+        XCTAssertEqual(output.fallback, "Cleanup timed out")
+    }
+
+    @MainActor
+    func testNetworkReceiverGetsOnlyCleanedTextAndEnterOnce() async throws {
+        let server = try MockReceiver()
+        defer { server.stop() }
+        let profile = Profile(name: "Test", host: "127.0.0.1", port: server.port)
+        let draft = Draft(cleaner: VoiceCleanup { _ in "Call Maya at 3:30." })
+        draft.text = "um call Maya at 3:30"
+        draft.enterAfter = true
+        await draft.send(to: profile, mode: "type", voiceCleanup: true)
+        XCTAssertEqual(server.requestCount, 1)
+        let raw = try XCTUnwrap(server.lastRequest.components(separatedBy: "\r\n\r\n").last)
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        XCTAssertEqual(body["text"] as? String, "Call Maya at 3:30.")
+        XCTAssertEqual(body["enter_after"] as? Bool, true)
+        XCTAssertEqual(draft.text, "")
+        XCTAssertEqual(draft.result?.ok, true)
+        XCTAssertEqual(draft.phase, .idle)
+    }
+
+    @MainActor
+    func testBluetoothFailureKeepsOriginalForRetry() async {
+        let profile = Profile(name: "Test", token: "fixture", transport: .bluetooth)
+        let draft = Draft(cleaner: VoiceCleanup { _ in "Open the notes." }) { route, text, mode, enter in
+            XCTAssertEqual(route, profile)
+            XCTAssertEqual(text, "Open the notes.")
+            XCTAssertEqual(mode, "type")
+            XCTAssertFalse(enter)
+            return .init(ok: false, message: "No reply")
+        }
+        draft.text = "um open the notes"
+        await draft.send(to: profile, mode: "type", voiceCleanup: true)
+        XCTAssertEqual(draft.text, "um open the notes")
+        XCTAssertEqual(draft.result?.ok, false)
+        XCTAssertFalse(draft.sending)
+    }
+
+    @MainActor
+    func testVerbatimClipboardAndKeysSkipModel() async {
+        let profile = Profile(name: "Test", host: "localhost")
+        let source = "  um keep this Text!  "
+        var delivered: [String] = []
+        let draft = Draft(cleaner: VoiceCleanup { _ in XCTFail("Unexpected generation"); return "" }) { _, text, mode, enter in
+            XCTAssertEqual(text, ["clipboard", "type"].contains(mode) ? source : "")
+            XCTAssertEqual(enter, mode == "type")
+            delivered.append(mode)
+            return .init(ok: true, message: "OK")
+        }
+        draft.text = source
+        draft.enterAfter = true
+        let actions = ["clipboard", "tab", "enter", "backspace", "type"]
+        for action in actions {
+            await draft.send(to: profile, mode: action, voiceCleanup: action != "type")
+            XCTAssertEqual(draft.text, action == "type" ? "" : source)
+        }
+        XCTAssertEqual(delivered, actions)
+    }
+
+    @MainActor
+    func testUnsafeOrFailedCleanupDeliversOriginalOnce() async {
+        let profile = Profile(name: "Test", host: "localhost")
+        let cases = [VoiceCleanup { _ in throw URLError(.cannotLoadFromNetwork) },
+                     VoiceCleanup { _ in "Yes, I will do that." }, VoiceCleanup { _ in "  " }]
+        for cleaner in cases {
+            var sent = [String]()
+            let draft = Draft(cleaner: cleaner) { _, text, _, _ in
+                sent.append(text)
+                return .init(ok: true, message: "OK")
+            }
+            draft.text = " um don't cancel "
+            await draft.send(to: profile, mode: "type", voiceCleanup: true)
+            XCTAssertEqual(sent, [" um don't cancel "])
+            XCTAssertEqual(draft.result?.message.contains("Verbatim"), true)
+        }
+    }
+
+    @MainActor
+    func testNewTypingAndDoubleTapDuringCleanup() async {
+        let profile = Profile(name: "Test", host: "localhost")
+        let gate = GenerationGate()
+        var deliveries = 0
+        let draft = Draft(cleaner: VoiceCleanup { _ in await gate.wait(); return "Call Maya." }) { _, text, _, enter in
+            deliveries += 1
+            XCTAssertEqual(text, "Call Maya.")
+            XCTAssertTrue(enter)
+            return .init(ok: true, message: "OK")
+        }
+        draft.text = "um call Maya"
+        draft.enterAfter = true
+        let send = Task { await draft.send(to: profile, mode: "type", voiceCleanup: true) }
+        await gate.started()
+        XCTAssertEqual(draft.phase, .cleaning)
+        draft.text = "next message"
+        draft.enterAfter = false
+        await draft.send(to: profile, mode: "type", voiceCleanup: false)
+        await gate.release()
+        await send.value
+        XCTAssertEqual(draft.text, "next message")
+        XCTAssertEqual(deliveries, 1)
+    }
+
+    @MainActor
+    func testCancellationNeverSends() async {
+        let gate = GenerationGate()
+        let draft = Draft(cleaner: VoiceCleanup { _ in await gate.wait(); return "Hello." }) { _, _, _, _ in
+            XCTFail("Cancelled send reached delivery")
+            return .init(ok: false, message: "Unexpected")
+        }
+        draft.text = "um hello"
+        let job = Task { await draft.send(to: Profile(name: "Test", host: "localhost"), mode: "type", voiceCleanup: true) }
+        await gate.started()
+        job.cancel()
+        await gate.release()
+        await job.value
+        XCTAssertFalse(draft.sending)
+        XCTAssertEqual(draft.text, "um hello")
+    }
+}
+
+private actor GenerationGate {
+    private var waiter: CheckedContinuation<Void, Never>?
+    func wait() async { await withCheckedContinuation { waiter = $0 } }
+    func started() async { while waiter == nil { await Task.yield() } }
+    func release() { waiter?.resume(); waiter = nil }
+}

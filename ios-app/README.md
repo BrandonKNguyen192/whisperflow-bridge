@@ -4,6 +4,14 @@ Native SwiftUI companion for the Whisper Bridge desktop receiver, targeting
 iOS 26+ so it can use Liquid Glass materials. Speaks the exact same HTTP
 contract as the Android app. For Bluetooth, use the [combined Mac app](../mac-bluetooth/README.md).
 
+## Voice Cleanup
+
+**Send** cleans up typed, pasted and dictated drafts by default. Use the switch beside **Draft** or choose **Settings → On Send → Verbatim** to send the exact text. Both controls share the same saved preference. **Copy**, keyboard shortcuts for individual keys and connection tests bypass cleanup.
+
+Apple's on-device language model handles punctuation, capitalization, filler words and immediate repetitions. Settings shows the active model or why it is unavailable. **Try a sample** runs a fixed example locally without contacting the receiver. The system chooses the model variant, including AFM 3 Core Advanced on eligible devices.
+
+If the model is unavailable, takes too long or returns an edit that fails the checks, Send uses the original once and labels the result **Verbatim**. Multiline text, links with a URL scheme, email addresses and drafts over 4,096 UTF-8 bytes also keep their original formatting. Use Verbatim for code, commands and text that needs exact punctuation.
+
 ## Requirements
 
 - Xcode 26+ (built with Xcode 27)

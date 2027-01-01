@@ -17,6 +17,10 @@ struct SettingsView: View {
     @AppStorage("trackpad_speed") private var speed = 5
     @AppStorage("tap_to_click") private var tapToClick = false
     @AppStorage("natural_scroll") private var naturalScroll = false
+    @AppStorage(VoiceCleanup.preferenceKey) private var voiceCleanup = true
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var showSample = false
+    @State private var sample: VoiceCleanup.Output?
 
     private var colors: AppPalette { .palette(for: theme.mode) }
     private var isBLE: Bool { transport == .bluetooth }
@@ -27,6 +31,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                sending
                 Section("Pair a computer") {
                     Button("Scan QR", systemImage: "qrcode.viewfinder") { scan = true }
                     Button("Paste pairing link", systemImage: "doc.on.clipboard") {
@@ -65,6 +70,53 @@ struct SettingsView: View {
             .transaction { if reduceMotion { $0.animation = nil } }
         }
         .interactiveDismissDisabled(testing)
+    }
+
+    private var sendMode: some View {
+        Picker("Send mode", selection: $voiceCleanup) {
+            Text("Voice Cleanup").tag(true)
+            Text("Verbatim").tag(false)
+        }
+        .accessibilityIdentifier("sendMode")
+    }
+
+    private var sending: some View {
+        Section {
+            if type.isAccessibilitySize {
+                sendMode.pickerStyle(.inline)
+            } else {
+                sendMode.pickerStyle(.segmented)
+            }
+            if voiceCleanup, VoiceCleanup.unavailableReason == nil {
+                DisclosureGroup("Try a sample", isExpanded: $showSample) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(VoiceCleanup.sample).foregroundStyle(colors.textSecondary)
+                        if let sample {
+                            Text(sample.fallback ?? sample.text)
+                                .accessibilityIdentifier("cleanupSample")
+                        } else {
+                            ProgressView("Cleaning on this device…")
+                        }
+                    }
+                    .font(.callout)
+                    .task(id: showSample) {
+                        guard showSample, sample == nil else { return }
+                        sample = try? await VoiceCleanup.live.prepare(VoiceCleanup.sample)
+                    }
+                }
+            }
+        } header: {
+            Text("On Send")
+        } footer: {
+            if !voiceCleanup {
+                Text("Send delivers your draft exactly as written.")
+            } else if let reason = VoiceCleanup.unavailableReason {
+                Text("\(reason). Send uses Verbatim until cleanup is available.")
+            } else {
+                Text("\(VoiceCleanup.modelName) removes fillers and fixes punctuation on this device. If the edit can’t be verified, Send uses the original. Copy always stays verbatim.")
+            }
+        }
+        .listRowBackground(colors.card)
     }
 
     private var connection: some View {

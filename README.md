@@ -18,6 +18,8 @@ The desktop receiver supports macOS, Ubuntu, and Windows. See [Privacy](PRIVACY.
 
 The bridge sends text and key presses. Dictation comes from your keyboard or a separate service such as Wispr Flow. For remote use, connect both devices to the same Tailscale network.
 
+On iPhone and iPad, [Voice Cleanup](ios-app/README.md#voice-cleanup) runs on the device when you tap **Send**. Turn off the switch next to **Draft** or select **Settings → On Send → Verbatim** for exact text. **Copy** always uses the original.
+
 ### Previously published versions
 
 [Releases](https://github.com/BrandonKNguyen192/whisperflow-bridge/releases) contains the signed Android APK and desktop packages. Older binaries and walkthrough screenshots can differ from the current source. Use the receiver’s **Open console** action or the authenticated page opened by the installer to scan a network QR.
