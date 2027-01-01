@@ -34,8 +34,20 @@ public struct Profile: Codable, Identifiable, Equatable {
         self.transport = transport
     }
 
-    /// Bluetooth needs no host; network profiles do.
-    public var isConfigured: Bool { transport == .bluetooth || !host.isEmpty }
+    /// A route is saved, not necessarily reachable.
+    public var isConfigured: Bool {
+        transport == .bluetooth ? !token.isEmpty : !host.isEmpty && (1...65535).contains(port)
+    }
+
+    public var route: String {
+        if transport == .bluetooth { return "Bluetooth" }
+        return Pairing.isTailscale(host) ? "Tailscale" : "Wi-Fi"
+    }
+
+    public var displayName: String {
+        let suffix = " · Bluetooth"
+        return transport == .bluetooth && name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
+    }
 
     enum CodingKeys: String, CodingKey { case id, name, host, port, token, transport }
 
@@ -101,6 +113,22 @@ public final class ProfileStore: ObservableObject {
         profiles.append(profile)
         persist()
         setActive(profiles.count - 1)
+    }
+
+    /// Scanning a different route never replaces another computer or transport.
+    @discardableResult
+    public func applyPairing(_ link: Pairing.Parsed) -> Int {
+        if link.transport == .bluetooth { return applyBluetoothPairing(link) }
+        if let index = profiles.firstIndex(where: {
+            $0.transport == .network && $0.host == link.host && $0.port == link.port
+        }) ?? (active?.transport == .network && active?.host.isEmpty == true ? activeIndex : nil) {
+            saveConnection(index: index, host: link.host, port: link.port, token: link.token, transport: .network)
+            setActive(index)
+        } else {
+            add(name: Pairing.label(for: link.host, suggestedName: link.name), host: link.host,
+                port: link.port, token: link.token)
+        }
+        return activeIndex
     }
 
     /// Applies a Bluetooth pairing link: creates (or refreshes) a profile named

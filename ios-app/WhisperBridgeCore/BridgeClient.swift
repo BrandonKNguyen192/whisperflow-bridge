@@ -165,8 +165,7 @@ public struct BridgeClient {
             : Result(ok: false, message: "HTTP \(status)")
     }
 
-    /// Authenticated, side-effect-free probe. Mirrors Android: 401 = bad token,
-    /// anything in 2xx-4xx means the host is reachable and the token is accepted.
+    /// The receiver validates authorization before rejecting an empty draft.
     public func probe(host: String, port: Int, token: String) async -> Result {
         guard let response = await rawPerform(
             host: host, port: port, path: "/send", method: "POST",
@@ -180,8 +179,10 @@ public struct BridgeClient {
         switch status {
         case 401:
             return Result(ok: false, message: "Bad token")
-        case 200...499:
-            return Result(ok: true, message: "Connected")
+        case 400:
+            let json = try? JSONSerialization.jsonObject(with: response.data) as? [String: Any]
+            if json?["error"] as? String == "empty text" { return Result(ok: true, message: "Connected") }
+            return Result(ok: false, message: "Unexpected receiver response")
         default:
             return Result(ok: false, message: "HTTP \(status)")
         }
@@ -206,7 +207,7 @@ public struct BridgeClient {
         token: String
     ) async -> RawResponse? {
         guard BridgeEndpoint.allows(host) else { return nil }
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
+        guard (1...65535).contains(port), let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             return RawResponse(status: nil, data: Data(), error: "Invalid port")
         }
 

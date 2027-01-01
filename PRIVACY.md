@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: August 7, 2026
+Last updated January 1, 2027
 
 Whisper Bridge is an open-source, peer-to-peer utility. The project does not operate a cloud service, user account system, analytics service, advertising network, or telemetry endpoint.
 
@@ -14,6 +14,12 @@ Whisper Bridge is an open-source, peer-to-peer utility. The project does not ope
 ## Network transport
 
 Whisper Bridge uses HTTP between devices. Use Tailscale for encrypted remote transport or a trusted private LAN. Do not expose the receiver to the public internet.
+
+## Bluetooth
+
+When you select a Bluetooth profile, the mobile app advertises a Bridge service nearby. The Mac receives encrypted text or key requests and forwards them to its local receiver. The pairing link and QR code contain a credential that grants typing access. Keep them private. A copied link can remain on the system clipboard.
+
+The Mac and iOS apps keep local Bluetooth diagnostics such as connection events, device names, message sizes and status codes. You can clear the iOS diagnostics in Settings. The Mac log is stored under ~/Library/Logs/WhisperBridgeBluetooth.log.
 
 ## Third parties
 

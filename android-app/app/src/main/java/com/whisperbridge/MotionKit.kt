@@ -51,6 +51,7 @@ object MotionKit {
 
     /** Card fades in and rises to rest -- used on activity appearance. */
     fun revealRise(view: View, startDelay: Long = 0L) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         view.alpha = 0f
         view.translationY = 24f * view.resources.displayMetrics.density
         view.animate()
@@ -65,6 +66,7 @@ object MotionKit {
 
     /** Press-down: instant dip, then spring back to identity. Soft on failure. */
     fun pressPulse(view: View, ok: Boolean = true) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         val dip = 0.94f
         val peak = if (ok) 1.04f else 1.0f
 
@@ -145,6 +147,7 @@ object MotionKit {
 
     /** Snap a view down slightly for tactile feedback. */
     fun tapIn(view: View) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         view.animate()
             .scaleX(0.97f)
             .scaleY(0.97f)
@@ -182,6 +185,7 @@ object MotionKit {
      * save confirmations. Reads as a spring, costs one animator.
      */
     fun pop(view: View, bouncy: Boolean = false) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         view.animate().cancel()
         view.scaleX = 0.82f
         view.scaleY = 0.82f
@@ -200,6 +204,7 @@ object MotionKit {
      * normal click/ripple pipeline still runs.
      */
     fun installSpringPress(view: View, dipScale: Float = 0.94f) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         view.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -241,6 +246,7 @@ object MotionKit {
 
     /** Quick celebratory pulse: scale up then settle, one beat. */
     fun successPulse(view: View) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         val up = ObjectAnimator.ofFloat(view, View.SCALE_X, 1f, 1.12f).apply {
             duration = DUR_SHORT_2; interpolator = DECEL
         }
@@ -270,6 +276,7 @@ object MotionKit {
 
     /** Grow a horizontal accent line from its leading edge on first show. */
     fun growFromStart(view: View, startDelay: Long = 0L) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         view.pivotX = 0f
         view.scaleX = 0f
         view.animate()

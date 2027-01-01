@@ -28,7 +28,7 @@ object BridgeClient {
     ): Result = withContext(Dispatchers.IO) {
         try {
             val url = URL("http://$host:$port/send")
-            val conn = url.openConnection() as HttpURLConnection
+            val conn = (url.openConnection() as HttpURLConnection).apply { instanceFollowRedirects = false }
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
             if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
@@ -83,7 +83,7 @@ object BridgeClient {
         withContext(Dispatchers.IO) {
             try {
                 val url = URL("http://$host:$port/health")
-                val conn = url.openConnection() as HttpURLConnection
+                val conn = (url.openConnection() as HttpURLConnection).apply { instanceFollowRedirects = false }
                 conn.connectTimeout = 3000
                 conn.readTimeout = 3000
                 val code = conn.responseCode
@@ -107,7 +107,7 @@ object BridgeClient {
     ): Result = withContext(Dispatchers.IO) {
         try {
             val url = URL("http://$host:$port/control")
-            val conn = url.openConnection() as HttpURLConnection
+            val conn = (url.openConnection() as HttpURLConnection).apply { instanceFollowRedirects = false }
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
             if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
@@ -153,12 +153,12 @@ object BridgeClient {
     }
 
     /** Authenticated, side-effect-free reachability probe.
-     *  POSTs empty text so nothing is typed: 401 = bad token, 400/2xx = token ok + reachable. */
+     *  POSTs empty text so nothing is typed: only the receiver’s authenticated empty-text rejection counts. */
     suspend fun probe(host: String, port: Int, token: String): Result =
         withContext(Dispatchers.IO) {
             try {
                 val url = URL("http://$host:$port/send")
-                val conn = url.openConnection() as HttpURLConnection
+                val conn = (url.openConnection() as HttpURLConnection).apply { instanceFollowRedirects = false }
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
                 if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
@@ -167,10 +167,11 @@ object BridgeClient {
                 conn.doOutput = true
                 conn.outputStream.use { os -> os.write("{\"text\":\"\"}".toByteArray()) }
                 val code = conn.responseCode
+                val error = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 conn.disconnect()
                 when {
                     code == 401 -> Result(false, "Bad token")
-                    code in 200..499 -> Result(true, "Connected")
+                    code == 400 && JSONObject(error).optString("error") == "empty text" -> Result(true, "Connected")
                     else -> Result(false, "HTTP $code")
                 }
             } catch (e: Exception) {

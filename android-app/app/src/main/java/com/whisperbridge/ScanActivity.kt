@@ -59,17 +59,7 @@ class ScanActivity : AppCompatActivity() {
         val res = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         val parsed = res?.contents?.let { Pairing.parse(it) }
         if (parsed != null) {
-            // Add scanned host as a new profile, or update existing one with same host
-            val name = Pairing.labelFor(parsed.host, parsed.name)
-            val profiles = ProfileManager.getAll(this)
-            val existingIdx = profiles.indexOfFirst { it.host == parsed.host }
-            if (existingIdx >= 0) {
-                ProfileManager.update(this, existingIdx,
-                    ProfileManager.Profile(name, parsed.host, parsed.port, parsed.token))
-                ProfileManager.setActiveIndex(this, existingIdx)
-            } else {
-                ProfileManager.add(this, ProfileManager.Profile(name, parsed.host, parsed.port, parsed.token))
-            }
+            ProfileManager.pair(this, parsed)
             setResult(RESULT_OK)
         } else {
             setResult(RESULT_CANCELED)

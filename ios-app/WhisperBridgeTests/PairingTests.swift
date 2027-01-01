@@ -92,4 +92,20 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(ProfileStore.bluetoothProfileName(for: ""), "Mac · Bluetooth")
         XCTAssertEqual(ProfileStore.bluetoothProfileName(for: "Mac<script>"), "Macscript · Bluetooth")
     }
+    func testSwitchBetweenRoutesAndRescan() throws {
+        let suite = "wb-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProfileStore(defaults: defaults)
+        let lan = Pairing.Parsed(host: "10.0.0.3", port: 9877, token: "a", name: "Air")
+        let ble = Pairing.Parsed(host: "", port: 9877, token: "b", name: "Air", transport: .bluetooth)
+        let tail = Pairing.Parsed(host: "100.75.0.2", port: 9877, token: "c", name: "Air")
+        XCTAssertEqual(store.applyPairing(lan), 0)
+        XCTAssertEqual(store.applyPairing(ble), 1)
+        XCTAssertEqual(store.applyPairing(tail), 2)
+        XCTAssertEqual(store.applyPairing(lan), 0)
+        XCTAssertEqual(store.profiles.map(\.route), ["Wi-Fi", "Bluetooth", "Tailscale"])
+        XCTAssertEqual(store.profiles.map(\.token), ["a", "b", "c"])
+        XCTAssertNil(Pairing.parse("whisperbridge://pair?transport=bluetooth"))
+    }
 }

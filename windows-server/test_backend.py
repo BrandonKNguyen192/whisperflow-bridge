@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """Tests for the Windows in-process SendInput backend."""
 
+import ctypes
 import os
 import sys
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import backend
+if sys.platform == "win32":
+    import backend
+else:
+    # These tests already intercept clipboard and SendInput calls. Stub only
+    # the Windows DLL loader so the same assertions run on Linux/macOS CI.
+    with mock.patch.object(ctypes, "windll", create=True):
+        import backend
 
 
 class WindowsBackendTests(unittest.TestCase):
@@ -75,6 +82,7 @@ class WindowsBackendTests(unittest.TestCase):
                 [c.args[0] for c in send_mouse.call_args_list],
             )
 
+    @unittest.skipUnless(sys.platform == "win32", "Requires the real Win32 clipboard")
     def test_clipboard_roundtrip(self):
         self.assertTrue(backend._clipboard_write("roundtrip-42"))
         self.assertEqual("roundtrip-42", backend._clipboard_read())

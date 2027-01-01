@@ -50,12 +50,15 @@ public enum Pairing {
             }
             switch scheme {
             case "whisperbridge":
+                guard url.host?.lowercased() == "pair" else { return nil }
+                if let raw = item("port"), !(1...65535).contains(Int(raw) ?? 0) { return nil }
                 if item("transport")?.lowercased() == "bluetooth" {
+                    guard let token = item("token"), !token.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
                     // Bluetooth needs no host; it finds the Mac by its service UUID.
                     return Parsed(
                         host: item("host")?.trimmingCharacters(in: .whitespaces) ?? "",
                         port: item("port").flatMap(Int.init) ?? 9877,
-                        token: item("token") ?? "",
+                        token: token,
                         name: item("name") ?? "",
                         transport: .bluetooth
                     )

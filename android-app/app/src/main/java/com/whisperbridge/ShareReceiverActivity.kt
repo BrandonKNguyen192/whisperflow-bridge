@@ -1,6 +1,8 @@
 package com.whisperbridge
 
 import android.content.Intent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.ViewModelProvider
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Build
@@ -21,6 +23,10 @@ class ShareReceiverActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityShareReceiverBinding
     private var sharedText: String = ""
+    private val delivery by lazy { ViewModelProvider(this)[DeliveryModel::class.java] }
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        delivery.select(ProfileManager.getActive(this), retry = true)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemeManager.apply(this)
@@ -30,7 +36,6 @@ class ShareReceiverActivity : AppCompatActivity() {
 
         applyAccentToView(binding.root)
         ThemeManager.applyEarthPalette(binding.root)
-        ThemeManager.setupAmbient(binding.ambientLayer)
 
         // Expressive entrance + spring press physics on every button.
         MotionKit.revealRise(binding.shareCard, startDelay = 60L)
@@ -42,7 +47,10 @@ class ShareReceiverActivity : AppCompatActivity() {
             else -> ""
         }
 
+        binding.btnDismiss.setOnClickListener { finish() }
         if (sharedText.isBlank()) {
+            binding.btnEnter.isEnabled = false
+            binding.btnClipboard.isEnabled = false
             binding.tvPreview.text = "No text received"
             binding.btnSend.isEnabled = false
             return
@@ -53,8 +61,39 @@ class ShareReceiverActivity : AppCompatActivity() {
 
         binding.btnSend.setOnClickListener { forward("type") }
         binding.btnClipboard.setOnClickListener { forward("clipboard") }
-        binding.btnDismiss.setOnClickListener { finish() }
         binding.btnEnter.setOnClickListener { forward("enter") }
+        delivery.link.observe(this) { state ->
+            val profile = ProfileManager.getActive(this)
+            if (profile?.bluetooth == true) binding.shareDestination.text = profile.label + "\n" + state
+        }
+        delivery.busy.observe(this) { busy ->
+            val ready = !busy && delivery.outcome.value?.result?.ok != true
+            listOf(binding.btnSend, binding.btnEnter, binding.btnClipboard).forEach { it.isEnabled = ready }
+            binding.progress.visibility = if (busy) View.VISIBLE else View.GONE
+            if (busy) binding.tvStatus.text = "Sending…"
+        }
+        delivery.outcome.observe(this) { outcome ->
+            if (outcome == null) return@observe
+            binding.tvStatus.text = outcome.result.message
+            binding.tvStatus.setTextColor(ThemeManager.color(this,
+                if (outcome.result.ok) R.color.text_primary else R.color.status_err))
+            if (outcome.result.ok) {
+                vibrate()
+                binding.root.postDelayed({ finish() }, 1200)
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val profile = ProfileManager.getActive(this)
+        binding.shareDestination.text = profile?.label ?: "Open Whisper Bridge to pair a computer"
+        delivery.select(profile)
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) delivery.stop()
+        super.onStop()
     }
 
     private fun applyAccentToView(root: View) {
@@ -68,8 +107,8 @@ class ShareReceiverActivity : AppCompatActivity() {
             if (view.backgroundTintList?.defaultColor == defaultAccent) {
                 // Filled primary action (Type) — recolor the fill.
                 view.backgroundTintList = ColorStateList.valueOf(accent)
-                view.iconTint = ColorStateList.valueOf(Color.WHITE)
-                view.setTextColor(Color.WHITE)
+                view.iconTint = ColorStateList.valueOf(ThemeManager.onAccent(accent))
+                view.setTextColor(ThemeManager.onAccent(accent))
             } else {
                 // Tonal/neutral button — retint any accent-colored label or icon.
                 if (view.currentTextColor == defaultAccent) view.setTextColor(accent)
@@ -87,54 +126,15 @@ class ShareReceiverActivity : AppCompatActivity() {
 
     private fun forward(mode: String) {
         val profile = ProfileManager.getActive(this)
-        if (profile == null || profile.host.isEmpty()) {
-            binding.tvStatus.text = "No computer configured — open the app first"
-            binding.tvStatus.setTextColor(
-                ContextCompat.getColor(this, R.color.status_err)
-            )
+        if (profile?.configured != true) {
+            binding.tvStatus.text = "Open Whisper Bridge to pair a computer first."
             return
         }
-
-        binding.btnSend.isEnabled = false
-        binding.btnClipboard.isEnabled = false
-        binding.tvStatus.text = "Sending…"
-        binding.tvStatus.setTextColor(
-            ContextCompat.getColor(this, R.color.status_idle)
-        )
-        binding.progress.visibility = View.VISIBLE
-
-        lifecycleScope.launch {
-            val textToSend = if (mode == "enter") "" else sharedText
-            val result = BridgeClient.sendText(
-                profile.host, profile.port, textToSend, mode, "whisperflow-share", profile.token,
-                enterAfter = mode != "enter" && binding.cbEnterAfter.isChecked
-            )
-            binding.progress.visibility = View.GONE
-            if (result.ok) {
-                vibrate()
-                val sentButton = when (mode) {
-                    "enter" -> binding.btnEnter
-                    "clipboard" -> binding.btnClipboard
-                    else -> binding.btnSend
-                }
-                MotionKit.successPulse(sentButton)
-                val target = profile.name
-                val label = if (mode == "enter") "Return key sent" else
-                    if (mode == "clipboard") "Copied to $target clipboard" else "Typed on $target"
-                binding.tvStatus.text = label
-                binding.tvStatus.setTextColor(
-                    ContextCompat.getColor(this@ShareReceiverActivity, R.color.status_ok)
-                )
-                binding.root.postDelayed({ finish() }, 1200)
-            } else {
-                binding.tvStatus.text = "${result.message}"
-                binding.tvStatus.setTextColor(
-                    ContextCompat.getColor(this@ShareReceiverActivity, R.color.status_err)
-                )
-                binding.btnSend.isEnabled = true
-                binding.btnClipboard.isEnabled = true
-            }
+        if (profile.bluetooth && !BluetoothLink.allowed(this)) {
+            permission.launch(BluetoothLink.permissions)
+            return
         }
+        delivery.send(profile, sharedText, mode, binding.cbEnterAfter.isChecked, "whisperflow-share")
     }
 
     private fun vibrate() {

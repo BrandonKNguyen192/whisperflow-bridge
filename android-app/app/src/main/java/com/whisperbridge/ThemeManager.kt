@@ -247,9 +247,8 @@ object ThemeManager {
         val pal = customPalette(context) ?: return
         when (view) {
             is MaterialCardView -> {
-                // Frosted: translucent warm card over the ambient backdrop.
-                view.setCardBackgroundColor(withAlpha(pal.card, 200))
-                view.strokeColor = withAlpha(pal.border, 110)
+                view.setCardBackgroundColor(pal.card)
+                view.strokeColor = pal.border
             }
             is MaterialButton -> applyEarthButton(view, accent)
             is EditText -> {
@@ -285,13 +284,6 @@ object ThemeManager {
                 Color.rgb(196, 154, 80)
             )
             view.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, stops)
-        } else if (view.id == R.id.tipCallout) {
-            view.background = roundedDrawable(
-                context,
-                withAlpha(pal.greenSoft, 170),
-                pal.greenSoft,
-                0
-            )
         }
 
         if (view is ViewGroup) {
@@ -301,23 +293,22 @@ object ThemeManager {
         }
     }
 
-    /** Alpha-preserving helper for translucent glass surfaces. */
-    private fun withAlpha(color: Int, alpha: Int): Int =
-        Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+    fun onAccent(accent: Int): Int =
+        if (androidx.core.graphics.ColorUtils.calculateLuminance(accent) > 0.179) Color.BLACK else Color.WHITE
 
     private fun applyEarthButton(button: MaterialButton, accent: Int) {
         val pal = customPalette(button.context) ?: return
         val isAccentAction = button.currentTextColor == accent ||
             button.contentDescription == "Add computer"
-        val isPrimaryAction = button.id == R.id.btnSend ||
+        val isPrimaryAction = button.id == R.id.btnSend || button.id == R.id.scanFirst ||
             button.id == R.id.btnSaveAll || button.id == R.id.btnSaveConnection
         val iconWasAccent = button.iconTint?.defaultColor == accent ||
             button.iconTint?.defaultColor == ContextCompat.getColor(button.context, R.color.accent)
 
         if (isPrimaryAction) {
             button.backgroundTintList = ColorStateList.valueOf(accent)
-            button.setTextColor(Color.WHITE)
-            button.iconTint = ColorStateList.valueOf(Color.WHITE)
+            button.setTextColor(onAccent(accent))
+            button.iconTint = ColorStateList.valueOf(onAccent(accent))
         } else if (isAccentAction) {
             button.backgroundTintList = ColorStateList.valueOf(getAccentSoft(button.context))
             button.setTextColor(accent)
@@ -362,8 +353,8 @@ object ThemeManager {
         val pal = customPalette(context) ?: earthPalette
         return roundedDrawable(
             context,
-            withAlpha(pal.input, 200),
-            withAlpha(pal.border, 110),
+            pal.input,
+            pal.border,
             1,
             radiusDp = 20
         )
@@ -383,57 +374,4 @@ object ThemeManager {
             setColor(fill)
             setStroke((strokeWidthDp * density).roundToInt(), stroke)
         }
-
-    // ── Ambient glass backdrop ────────────────────────────────────
-
-    /** Soft radial color blob used by the Liquid-Glass-style backdrop. */
-    fun createAmbientBlob(context: Context, color: Int, alpha: Int, sizeDp: Int): View {
-        val size = (sizeDp * context.resources.displayMetrics.density).roundToInt()
-        return View(context).apply {
-            val gd = GradientDrawable().apply {
-                gradientType = GradientDrawable.RADIAL_GRADIENT
-                colors = intArrayOf(
-                    Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color)),
-                    Color.TRANSPARENT
-                )
-                gradientRadius = size / 2f
-            }
-            background = gd
-            layoutParams = FrameLayout.LayoutParams(size, size)
-        }
-    }
-
-    /**
-     * Fill a backdrop container with accent + brand blobs and start them
-     * drifting. Call once per screen; safe to re-run on recreate.
-     */
-    fun setupAmbient(container: FrameLayout) {
-        val context = container.context
-        container.removeAllViews()
-        val accent = getAccentColor(context)
-        val blue = ContextCompat.getColor(context, R.color.grad_blue)
-        val amber = ContextCompat.getColor(context, R.color.grad_amber)
-        val isDark = isDark(context)
-
-        val blobs = mutableListOf<View>()
-        blobs += createAmbientBlob(context, accent, if (isDark) 120 else 85, 340).also { blob ->
-            blob.translationX = -60 * context.resources.displayMetrics.density
-            blob.translationY = -80 * context.resources.displayMetrics.density
-            (blob.layoutParams as FrameLayout.LayoutParams).gravity = Gravity.TOP or Gravity.START
-            container.addView(blob)
-        }
-        blobs += createAmbientBlob(context, blue, if (isDark) 95 else 65, 300).also { blob ->
-            blob.translationX = 70 * context.resources.displayMetrics.density
-            blob.translationY = -30 * context.resources.displayMetrics.density
-            (blob.layoutParams as FrameLayout.LayoutParams).gravity = Gravity.TOP or Gravity.END
-            container.addView(blob)
-        }
-        blobs += createAmbientBlob(context, amber, if (isDark) 85 else 55, 260).also { blob ->
-            blob.translationX = -40 * context.resources.displayMetrics.density
-            blob.translationY = 60 * context.resources.displayMetrics.density
-            (blob.layoutParams as FrameLayout.LayoutParams).gravity = Gravity.BOTTOM or Gravity.START
-            container.addView(blob)
-        }
-        MotionKit.startAmbientDrift(blobs)
-    }
 }

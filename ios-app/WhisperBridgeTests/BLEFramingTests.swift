@@ -91,7 +91,7 @@ final class BLEFramingTests: XCTestCase {
         let profiles = try JSONDecoder().decode([Profile].self, from: Data(legacy.utf8))
         XCTAssertEqual(profiles.first?.transport, .network)
         XCTAssertEqual(profiles.first?.isConfigured, true)
-        XCTAssertTrue(Profile(name: "BT", transport: .bluetooth).isConfigured)
+        XCTAssertFalse(Profile(name: "BT", transport: .bluetooth).isConfigured)
         XCTAssertFalse(Profile(name: "Empty").isConfigured)
     }
 

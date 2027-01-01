@@ -6,7 +6,11 @@ trackpad, and air mouse for a Mac, Ubuntu, or Windows receiver.
 The iOS client is currently a signed preview build targeting iOS 26 and later.
 It uses the same receiver protocol as Android.
 
-## What You Need
+## Pair with the combined Mac app
+
+For the current source build, open the [Whisper Bridge menu bar app](../mac-bluetooth/README.md). Choose a pairing route, tap **Scan QR** on the phone, and select **Test** in Settings. Bluetooth works nearby with no network. Wi-Fi and Tailscale also enable the trackpad and air mouse. Tap the destination above the draft to change profiles.
+
+## What You Need for the network receiver
 
 - An iPhone or iPad running iOS/iPadOS 26 or later.
 - A signed Whisper Bridge iOS preview build.
@@ -21,7 +25,7 @@ Install the matching desktop package from [GitHub Releases](https://github.com/B
 - **Ubuntu:** run `./ubuntu-server/install.sh`.
 - **Windows:** install Python 3.12+, then run `windows-server\\install.ps1` from PowerShell.
 
-Open `http://localhost:9877` on the computer. Keep the receiver running while
+Open the authenticated console from the installer or the receiver menu. Keep the receiver running while
 you pair and use the phone.
 
 ## 2. Connect Tailscale
@@ -47,11 +51,11 @@ type those sensitive details by hand.
 
 1. Choose a computer profile from the pills at the top of Compose.
 2. Type or paste text into the compose field.
-3. Tap **Type** to paste into the focused field on the computer.
+3. Tap **Send** to paste into the focused field on the computer.
 4. Tap **Enter** to send Return, or enable **Enter after** before typing.
 5. Tap **Copy** to update the computer clipboard without pasting.
 
-Click the destination text field on the computer before tapping **Type**.
+Click the destination text field on the computer before tapping **Send**.
 
 ## 5. Use The Trackpad
 

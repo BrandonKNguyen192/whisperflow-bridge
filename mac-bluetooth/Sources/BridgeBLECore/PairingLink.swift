@@ -1,11 +1,13 @@
 import Foundation
 
-/// The QR the helper shows under "Pair iPhone…": the receiver's existing
-/// `whisperbridge://pair` link plus `transport=bluetooth`, so the iPhone makes
-/// a "<Mac> · Bluetooth" profile on its own. No host: Bluetooth finds the Mac
-/// by service UUID.
+/// Pairing codes share the receiver token across all three routes.
 public enum PairingLink {
     public static let tokenPath = "~/.config/whisperbridge/token"
+
+    public static func network(host: String?, token: String, macName: String, port: Int) -> String? {
+        guard let host, !host.isEmpty, !host.hasPrefix("127."), host != "0.0.0.0", !token.isEmpty else { return nil }
+        return "whisperbridge://pair?host=\(encode(host))&port=\(port)&token=\(encode(token))&name=\(encode(macName))"
+    }
 
     public static func bluetooth(token: String, macName: String, port: Int = 9877) -> String {
         var link = "whisperbridge://pair?transport=bluetooth&port=\(port)"

@@ -2,7 +2,7 @@
   <img src="branding/logo.png" alt="Whisper Bridge" width="460">
 </p>
 
-<p align="center"><b>Talk into Wispr Flow on your Android phone, then send the text to the focused field on your Mac, Ubuntu, or Windows computer.</b></p>
+<p align="center"><b>Type or dictate on Android, iPhone or iPad. Send your draft to the focused field on a Mac, Ubuntu or Windows computer.</b></p>
 
 > **Unofficial project:** Whisper Bridge is an independent open-source companion for Wispr Flow. It is not affiliated with, endorsed by, or sponsored by Wispr Flow, Tailscale, Microsoft, Canonical, or Apple. Wispr Flow is a trademark of its respective owner.
 
@@ -10,13 +10,17 @@ The desktop receiver supports macOS, Ubuntu, and Windows. See [Privacy](PRIVACY.
 
 ## Quick Start
 
-Before you begin, install these three pieces:
+### Current source builds
 
-1. [Wispr Flow for Android](https://wisprflow.ai/) for voice dictation.
-2. [Tailscale for Android](https://tailscale.com/download/android) and [Tailscale for your computer](https://tailscale.com/download) for secure remote use. Sign in to the same tailnet on both devices.
-3. Whisper Bridge: download the signed Android APK and your computer's ZIP from [Releases](https://github.com/BrandonKNguyen192/whisperflow-bridge/releases).
+1. On an Apple silicon Mac, [build the combined menu bar app](mac-bluetooth/README.md). In its menu, choose **Pair over Wi-Fi**, **Pair over Tailscale**, or **Pair over Bluetooth**. Windows and Ubuntu use the network receiver.
+2. Build the [Android app](android-app/) with Gradle or the [iOS app](ios-app/) with XcodeGen and Xcode. Tap **Scan QR**, or paste the private pairing link in Settings. A token is required even on home Wi-Fi.
+3. Check the destination above the draft. Tap **Test** in Settings, focus an input on your computer, then type or dictate and tap **Send**. Android also accepts shared text from other apps.
 
-Then install the desktop receiver using `mac-server/install.command`, `ubuntu-server/install.sh`, or `windows-server/install.ps1`, open `http://localhost:9877`, and scan its Tailscale pairing QR from Whisper Bridge settings. Share transcribed text from Wispr Flow to Whisper Bridge, choose the destination profile, and tap **Type**.
+The bridge sends text and key presses. Dictation comes from your keyboard or a separate service such as Wispr Flow. For remote use, connect both devices to the same Tailscale network.
+
+### Previously published versions
+
+[Releases](https://github.com/BrandonKNguyen192/whisperflow-bridge/releases) contains the signed Android APK and desktop packages. Older binaries and walkthrough screenshots can differ from the current source. Use the receiver’s **Open console** action or the authenticated page opened by the installer to scan a network QR.
 
 For the complete first-time setup, see [Getting Started](documentation/getting-started.md).
 Prefer a printable guide? Download the [Android setup walkthrough (PDF)](output/pdf/whisper-bridge-android-walkthrough.pdf).
@@ -27,7 +31,7 @@ A signed iOS/iPadOS preview is available in `ios-app/` (see
 [iPhone / iPad walkthrough](documentation/ios-getting-started.md) and
 `documentation/ios-plan.md`).
 
-## Screenshots
+## Screenshots from previous versions
 
 | iPhone / iPad app | |
 | --- | --- |
@@ -121,36 +125,36 @@ Each QR carries a destination name, so Android can switch between Mac, Ubuntu, a
 ### 3. Use It
 
 **From the app:**
-1. Type or paste text → tap **Type**, **Enter**, or **Clipboard**
+1. Type or paste text → tap **Send**, **Enter**, or **Copy**
 
-**From Whisper Flow:**
+**From the Android share sheet**
 1. Transcribe your speech in Wispr Flow
 2. Tap the **Share** button (⋮ or share icon)
 3. Choose **Whisper Bridge** from the share sheet
-4. Review the preview and tap **Type**
+4. Review the preview and tap **Send**
 
 **Manual entry:**
 1. Open the Whisper Bridge app
 2. Type or paste text
-3. Tap **Type**, **Enter**, or **Clipboard**
+3. Tap **Send**, **Enter**, or **Copy**
 
 ## Modes
 
 | Mode | What it does |
 |------|-------------|
-| **Type** (default) | Copies text to the desktop clipboard, then pastes into the focused app |
+| **Send** (default) | Copies text to the desktop clipboard, then pastes into the focused app |
 | **Enter** | Sends a Return/Enter keypress (no text) |
-| **Clipboard** | Copies text to the selected computer's clipboard only — you paste manually |
-| **Append** | Appends to existing clipboard content with a newline |
+| **Copy** | Copies text to the selected computer's clipboard only — you paste manually |
+| **Append** (protocol) | Appends to existing clipboard content with a newline |
 
 ## Android App Features
 
 ### Settings (gear icon ⚙️)
 - **Connection** — Host IP, Port, Token, Scan QR, and Test button
-- **Appearance** — Theme (Light / Dark OLED / System), eight curated accents, and a custom RGB color picker
+- **Appearance** — Theme (Genie / Light / Earth / Dark OLED / System), preset accents, and a custom RGB color picker
 
 ### Profile switcher
-Tap the profile chips at the top to switch between computers. Long-press to delete. Each profile stores its own host, port, and token.
+Tap the destination above the draft to switch computers or routes, pair another computer, or remove the current profile. Scanning a Bluetooth code preserves network profiles.
 
 ### Theme
 - **Light** — warm off-white canvas with sage accents
@@ -177,24 +181,11 @@ curl -H "Authorization: Bearer $(cat ~/.config/whisperbridge/token)" -H 'Content
   http://<tailnet-ip>:9877/send
 ```
 
-## Bluetooth Mode (iPhone, text only — no Wi‑Fi needed)
+## Bluetooth on Android and iOS
 
-For planes and other places with no shared network. The iPhone sends text to
-the Mac over Bluetooth LE. **Text only:** type, clipboard, append, and the Enter, Tab and Backspace keys.
-The trackpad and air mouse are hidden for Bluetooth profiles and refused by the
-Mac helper.
+The [combined Mac app](mac-bluetooth/README.md) starts or reuses the receiver. Select **Pair over Bluetooth** and scan the code in the phone app. Keep it open and grant Bluetooth access when prompted. Bluetooth supports sending text, copying to the Mac clipboard, and pressing Tab, Backspace or Enter. The trackpad and air mouse require a network profile.
 
-1. On the Mac, the normal receiver must be running (it does the typing).
-2. Build and open the helper: `mac-bluetooth/build.sh`, then open
-   `mac-bluetooth/build/WhisperBridge Bluetooth.app`. Allow Bluetooth when asked.
-3. Helper menu → **Pair iPhone…**, then on the iPhone Settings → **Scan**. This
-   creates and selects a "<Mac> · Bluetooth" profile, no switching needed.
-4. Tap **Test** (no Bluetooth pairing prompt: the QR's token encrypts every message).
-   A blue **Bluetooth** pill on the main screen shows the mode and link state.
-
-See [mac-bluetooth/README.md](mac-bluetooth/README.md) for details and limits.
-
-## Menu Bar App (start/stop with one click)
+## Legacy Python menu bar app (network only)
 
 `menubar.py` runs the bridge with a 🎙 status item: one click **Stop bridge** /
 **Start bridge**, plus live **LAN** and **Tailscale** addresses, the last

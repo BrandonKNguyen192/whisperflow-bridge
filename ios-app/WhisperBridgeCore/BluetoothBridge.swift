@@ -5,8 +5,7 @@ import Foundation
 /// iPhone side of the Bluetooth (text only) transport.
 ///
 /// The iPhone is the Bluetooth **peripheral**: while the app is open it
-/// advertises the WhisperBridge service, and the Mac helper ("WhisperBridge
-/// Bluetooth", a central) finds it, connects and subscribes. Messages go out as
+/// advertises the WhisperBridge service, and the Mac receiver (a central) finds it, connects and subscribes. Messages go out as
 /// notifications on the message characteristic; the Mac writes acks back.
 /// (The first design had the iPhone connect to the Mac; those connects hung
 /// between same-Apple-ID devices, so the roles were swapped.)
@@ -61,22 +60,30 @@ public final class BluetoothBridge: NSObject, ObservableObject {
                       success: { ack in ack.message.isEmpty ? "Sent over Bluetooth" : ack.message })
     }
 
-    /// Like the Wi-Fi Test button: checks the Mac helper and the token without typing.
+    /// Like the Wi-Fi Test button: checks the Mac receiver and the token without typing.
     public func probe(token: String) async -> BridgeClient.Result {
         await perform(BLETextMessage(kind: "probe", text: "", mode: "type"), token: token,
                       success: { _ in "Connected over Bluetooth to \(self.macName)" })
     }
 
-    /// Starts advertising so the Mac helper can connect and the mode pill shows
+    /// Starts advertising so the Mac receiver can connect and the mode pill shows
     /// a live state before the first send.
     public func warmUp(token: String) {
-        key = BLESecurity.key(token: token)
+        guard !token.isEmpty else { stop(); return }
+        let nextKey = BLESecurity.key(token: token)
+        if let key, key != nextKey { stop() }
+        key = nextKey
         start()
     }
 
     /// Stops advertising and drops the link (e.g. when a Wi-Fi profile is active).
     public func stop() {
+        key = nil
         guard let manager else { return }
+        manager.delegate = nil
+        self.manager = nil
+        peerName = nil
+        pairingMismatch = false
         manager.stopAdvertising()
         if serviceAdded { manager.removeAllServices() }
         serviceAdded = false
@@ -111,8 +118,8 @@ public final class BluetoothBridge: NSObject, ObservableObject {
         busy = true
         defer { busy = false }
 
-        key = BLESecurity.key(token: token)
-        start()
+        guard !token.isEmpty else { return .init(ok: false, message: "Scan the Mac’s code first") }
+        warmUp(token: token)
         if let problem = stateProblem() { return .init(ok: false, message: problem) }
         if subscriber == nil {
             setStatus("Waiting for the Mac…", connected: false, waiting: true)
@@ -128,14 +135,14 @@ public final class BluetoothBridge: NSObject, ObservableObject {
                 setStatus("Waiting for the Mac…", connected: false, waiting: false)
                 note("\(message.kind): Mac never connected within 20 s")
                 return .init(ok: false, message:
-                    "The Mac hasn't connected — open WhisperBridge Bluetooth on the Mac (menu bar), keep this screen open and the Mac within a few metres")
+                    "The Mac hasn't connected. open Whisper Bridge on the Mac and enable Bluetooth")
             }
         }
         guard let manager, let messageChar, let central = subscriber, let key else {
-            return .init(ok: false, message: "Mac helper not connected")
+            return .init(ok: false, message: "Mac receiver not connected")
         }
         if pairingMismatch {
-            return .init(ok: false, message: "This Mac's pairing doesn't match — on the Mac open Pair iPhone… and scan the QR again")
+            return .init(ok: false, message: "This Mac's pairing doesn't match. on the Mac open Pair over Bluetooth… and scan the QR again")
         }
 
         guard let json = try? JSONEncoder().encode(message),
@@ -165,7 +172,7 @@ public final class BluetoothBridge: NSObject, ObservableObject {
                 }
                 guard ready, subscriber != nil else {
                     note("\(message.kind) \(id): link dropped while sending")
-                    return .init(ok: false, message: "Bluetooth link dropped while sending — try again")
+                    return .init(ok: false, message: "Bluetooth link dropped while sending. try again")
                 }
             }
         }
@@ -179,7 +186,7 @@ public final class BluetoothBridge: NSObject, ObservableObject {
         }
         guard let ack else {
             note("\(message.kind) \(id): no ack within 15 s")
-            return .init(ok: false, message: "No answer from the Mac helper — update it to the latest build")
+            return .init(ok: false, message: "No answer from the Mac receiver. update it to the latest build")
         }
         note("\(message.kind) \(id): ack ok=\(ack.ok)")
         return ack.ok ? .init(ok: true, message: success(ack)) : .init(ok: false, message: ack.message)
@@ -252,14 +259,18 @@ public final class BluetoothBridge: NSObject, ObservableObject {
 
     /// Sealed acks are trusted; unsealed ones only when they report a failure
     /// (the Mac sends those when it can't open our message, e.g. wrong pairing).
-    private func handleAckWrite(_ data: Data) {
+    private func handleAckWrite(_ data: Data, from central: CBCentral) {
+        guard subscriber == nil || subscriber?.identifier == central.identifier else { return }
+        guard messageChar?.subscribedCentrals?.contains(where: { $0.identifier == central.identifier }) == true else { return }
         if let key, let plain = try? BLESecurity.open(data, key: key, direction: .ack),
            let ack = try? JSONDecoder().decode(BLEAck.self, from: plain) {
             if ack.isHello {
+                subscriber = central
                 peerName = ack.mac
                 pairingMismatch = false
-                note("hello from \"\(ack.mac ?? "?")\" — pairing OK")
+                note("hello from \"\(ack.mac ?? "?")\". pairing OK")
                 setStatus("Connected to \(macName)", connected: true, waiting: false)
+                finishLinkWait(true)
             } else {
                 resolveAck(ack.id, ack)
             }
@@ -270,9 +281,10 @@ public final class BluetoothBridge: NSObject, ObservableObject {
             return
         }
         // Sealed with a different token: this profile isn't paired with that Mac.
+        guard subscriber == nil else { return }
         pairingMismatch = true
-        note("ack/hello couldn't be opened (\(data.count) bytes) — pairing mismatch")
-        setStatus("Connected, but pairing doesn't match — scan the Mac's QR", connected: true, waiting: false)
+        note("ack/hello couldn't be opened (\(data.count) bytes). pairing mismatch")
+        setStatus("Waiting for the paired Mac", connected: false, waiting: true)
     }
 
     // MARK: - Diagnostics
@@ -298,6 +310,7 @@ extension BluetoothBridge: CBPeripheralManagerDelegate {
     nonisolated public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         MainActor.assumeIsolated {
             note("peripheral state \(peripheral.state.rawValue) (authorization \(CBManager.authorization.rawValue))")
+            guard peripheral === manager, key != nil else { return }
             if peripheral.state == .poweredOn {
                 setStatus("Waiting for the Mac…", connected: false, waiting: true)
                 publish()
@@ -315,7 +328,7 @@ extension BluetoothBridge: CBPeripheralManagerDelegate {
         MainActor.assumeIsolated {
             if let detail {
                 note("add service failed: \(detail)")
-                setStatus("Bluetooth setup failed — \(detail)", connected: false, waiting: false)
+                setStatus("Bluetooth setup failed. \(detail)", connected: false, waiting: false)
                 return
             }
             serviceAdded = true
@@ -329,9 +342,9 @@ extension BluetoothBridge: CBPeripheralManagerDelegate {
         MainActor.assumeIsolated {
             if let detail {
                 note("advertising failed: \(detail)")
-                setStatus("Advertising failed — \(detail)", connected: false, waiting: false)
+                setStatus("Advertising failed. \(detail)", connected: false, waiting: false)
             } else {
-                note("advertising (waiting for the Mac helper)")
+                note("advertising (waiting for the Mac receiver)")
                 if subscriber == nil { setStatus("Waiting for the Mac…", connected: false, waiting: true) }
             }
         }
@@ -340,10 +353,8 @@ extension BluetoothBridge: CBPeripheralManagerDelegate {
     nonisolated public func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral,
                                               didSubscribeTo characteristic: CBCharacteristic) {
         MainActor.assumeIsolated {
-            subscriber = central
             note("Mac \(Self.short(central.identifier)) subscribed (max update \(central.maximumUpdateValueLength) bytes)")
-            setStatus("Connected to \(macName)", connected: true, waiting: false)
-            finishLinkWait(true)
+            if subscriber == nil { setStatus("Checking pairing…", connected: false, waiting: true) }
         }
     }
 
@@ -351,7 +362,9 @@ extension BluetoothBridge: CBPeripheralManagerDelegate {
                                               didUnsubscribeFrom characteristic: CBCharacteristic) {
         MainActor.assumeIsolated {
             note("Mac \(Self.short(central.identifier)) unsubscribed / disconnected")
-            if subscriber?.identifier == central.identifier { subscriber = nil }
+            guard subscriber?.identifier == central.identifier else { return }
+            subscriber = nil
+            peerName = nil
             failPending("Mac disconnected")
             setStatus("Waiting for the Mac…", connected: false, waiting: true)
             advertise()
@@ -363,10 +376,10 @@ extension BluetoothBridge: CBPeripheralManagerDelegate {
     }
 
     nonisolated public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
-        let writes = requests.map { ($0.characteristic.uuid, $0.value) }
+        let writes = requests.map { ($0.characteristic.uuid, $0.value, $0.central) }
         MainActor.assumeIsolated {
-            for (uuid, value) in writes where uuid == CBUUID(string: BLEProtocol.ackCharacteristicUUID) {
-                if let value { handleAckWrite(value) }
+            for (uuid, value, central) in writes where uuid == CBUUID(string: BLEProtocol.ackCharacteristicUUID) {
+                if let value { handleAckWrite(value, from: central) }
             }
         }
         if let first = requests.first { peripheral.respond(to: first, withResult: .success) }

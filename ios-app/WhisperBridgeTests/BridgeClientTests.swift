@@ -14,23 +14,31 @@ final class MockReceiver {
     var responseJSON: [String: Any] = ["ok": true, "chars": 5]
     var responseDelay: TimeInterval = 0
 
-    var port: Int {
-        // The listener picks a random port shortly after start; wait for it
-        // (generous — right after another listener is cancelled it can lag).
-        for _ in 0..<10_000 where listener.port == nil {
-            Thread.sleep(forTimeInterval: 0.001)
-        }
-        return Int(listener.port?.rawValue ?? 0)
-    }
+    private(set) var port = 0
 
     init() throws {
-        listener = try NWListener(using: .tcp)
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { state in
+            switch state {
+            case .ready, .failed: ready.signal()
+            default: break
+            }
+        }
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { connection.cancel(); return }
             connection.start(queue: self.queue)
             self.handle(connection)
         }
         listener.start(queue: queue)
+        guard ready.wait(timeout: .now() + 8) == .success,
+              let bound = listener.port, bound.rawValue != 0 else {
+            listener.cancel()
+            throw URLError(.cannotConnectToHost)
+        }
+        port = Int(bound.rawValue)
     }
 
     func stop() { listener.cancel() }
@@ -111,14 +119,14 @@ final class BridgeClientTests: XCTestCase {
     private var receiver: MockReceiver!
     private var client: BridgeClient!
 
-    override func setUp() {
-        super.setUp()
-        receiver = try! MockReceiver()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        receiver = try MockReceiver()
         client = BridgeClient(timeout: 2)
     }
 
     override func tearDown() {
-        receiver.stop()
+        receiver?.stop()
         receiver = nil
         super.tearDown()
     }
@@ -126,7 +134,7 @@ final class BridgeClientTests: XCTestCase {
     private func requestBody() throws -> [String: Any] {
         let raw = receiver.lastRequest
         guard let range = raw.range(of: "\r\n\r\n") else {
-            throw XCTSkip("no header/body split in captured request")
+            throw URLError(.cannotParseResponse)
         }
         let body = String(raw[range.upperBound...])
         let data = try XCTUnwrap(body.data(using: .utf8))
@@ -151,6 +159,24 @@ final class BridgeClientTests: XCTestCase {
         XCTAssertEqual(json["text"] as? String, "hello")
         XCTAssertEqual(json["mode"] as? String, "type")
         XCTAssertEqual(json["enter_after"] as? Bool, false)
+    }
+
+    func testProbeRequiresExpectedReceiverReply() async {
+        receiver.statusCode = 403
+        receiver.responseJSON = ["ok": false, "error": "bad host"]
+        let denied = await client.probe(host: "127.0.0.1", port: receiver.port, token: "fixture")
+        XCTAssertFalse(denied.ok)
+        receiver.statusCode = 400
+        receiver.responseJSON = ["ok": false, "error": "empty text"]
+        let success = await client.probe(host: "127.0.0.1", port: receiver.port, token: "fixture")
+        XCTAssertTrue(success.ok)
+    }
+
+    func testInvalidPortIsRejected() async {
+        for port in [-1, 0, 65536] {
+            let failure = await client.probe(host: "127.0.0.1", port: port, token: "fixture")
+            XCTAssertFalse(failure.ok)
+        }
     }
 
     func testBadTokenFromProbe() async {

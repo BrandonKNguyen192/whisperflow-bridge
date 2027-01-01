@@ -47,6 +47,7 @@ public struct BLETextMessage: Codable, Equatable {
     public var text: String
     public var mode: String
     public var enterAfter: Bool
+    public var source: String? = nil
     /// Unix time when sealed; the Mac rejects messages more than 5 min off.
     public var sentAt: TimeInterval
 
@@ -60,7 +61,7 @@ public struct BLETextMessage: Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case kind, text, mode
+        case kind, text, mode, source
         case enterAfter = "enter_after"
         case sentAt = "ts"
     }

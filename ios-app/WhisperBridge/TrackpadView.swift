@@ -91,13 +91,13 @@ struct TrackpadView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("TRACKPAD")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(palette.textTertiary)
+                Text("Trackpad")
+                    .font(.headline)
+                    .foregroundStyle(palette.textSecondary)
                 Spacer()
-                Text("Drag to move · hold to drag · tap to click")
+                Text(tapToClick ? "Hold to drag · Tap to click" : "Slide to move · Hold to drag")
                     .font(.caption)
-                    .foregroundStyle(palette.textTertiary)
+                    .foregroundStyle(palette.textSecondary)
             }
 
             RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -123,7 +123,7 @@ struct TrackpadView: View {
                 )
                 .frame(height: 220)
                 .contentShape(Rectangle())
-                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(palette.input, in: .rect(cornerRadius: 20))
                 .gesture(padGesture)
                 .animation(.easeOut(duration: 0.25), value: touchPoint == nil)
 
@@ -138,7 +138,7 @@ struct TrackpadView: View {
             airMouseButton
         }
         .padding(20)
-        .glassCard()
+        .bridgeSurface()
         .onDisappear { airMouse.stop() }
     }
 
@@ -146,7 +146,7 @@ struct TrackpadView: View {
         HStack(spacing: 8) {
             Image(systemName: airMouse.isActive ? "gyroscope" : "cursorarrow.motionlines")
                 .symbolEffect(.pulse, options: .repeating, value: airMouse.isActive)
-            Text(airMouse.isActive ? "Air mouse active — tilt to move" : "Hold for air mouse")
+            Text(airMouse.isActive ? "Tilt to move" : "Hold for air mouse")
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }

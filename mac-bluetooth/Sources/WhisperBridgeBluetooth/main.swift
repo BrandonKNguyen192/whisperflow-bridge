@@ -2,29 +2,40 @@ import AppKit
 import BridgeBLECore
 import CoreBluetooth
 import CoreImage
+import ServiceManagement
 
-/// WhisperBridge Bluetooth — a tiny menu bar app that lets the iPhone send
-/// text to this Mac over Bluetooth LE when there is no shared network (for
-/// example on a plane). Text only: trackpad and air mouse stay on Wi-Fi.
-/// Every message is handed to the normal Whisper Bridge receiver on
-/// 127.0.0.1:9877, which does the typing and checks the token.
-final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CBCentralManagerDelegate, CBPeripheralDelegate {
+/// One menu for the receiver, network pairing and optional Bluetooth.
+final class BridgeApp: NSObject, NSApplicationDelegate, NSMenuDelegate, CBCentralManagerDelegate, CBPeripheralDelegate {
     private enum RadioState: Equatable {
-        case starting, unauthorized, poweredOff, unsupported, scanning, failed(String)
+        case disabled, starting, unauthorized, poweredOff, unsupported, scanning, failed(String)
     }
 
     private var statusItem: NSStatusItem!
     private let stateLine = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
-    private let iphoneLine = NSMenuItem(title: "iPhone: not connected", action: nil, keyEquivalent: "")
+    private let phoneLine = NSMenuItem(title: "phone: not connected", action: nil, keyEquivalent: "")
     private let receiverLine = NSMenuItem(title: "Receiver: checking…", action: nil, keyEquivalent: "")
     private let lastLine = NSMenuItem(title: "Last message: none yet", action: nil, keyEquivalent: "")
     private let privacyItem = NSMenuItem(title: "Open Bluetooth Privacy Settings…",
                                          action: #selector(openPrivacy), keyEquivalent: "")
     private var pairWindow: NSWindow?
 
-    /// The Mac is the Bluetooth central: it scans for iPhones advertising the
+    /// The Mac is the Bluetooth central: it scans for phones advertising the
     /// WhisperBridge service (app open on a Bluetooth profile) and connects to each.
     private var central: CBCentralManager!
+    private lazy var receiver = newReceiver()
+    private func newReceiver() -> LocalReceiver {
+        LocalReceiver(port: port, script: Bundle.main.resourceURL?.appendingPathComponent("mac-server/server.py"))
+    }
+    private var paused = false
+    private let power = NSMenuItem(title: "Stop receiver", action: #selector(toggleReceiver), keyEquivalent: "")
+    private let login = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
+    private var routes: ReceiverStatus?
+    private var receiverDetail = "Checking receiver…"
+    private let wifi = NSMenuItem(title: "Pair over Wi-Fi…", action: #selector(pairWiFi), keyEquivalent: "p")
+    private let tail = NSMenuItem(title: "Pair over Tailscale…", action: #selector(pairTail), keyEquivalent: "")
+    private let ble = NSMenuItem(title: "Pair over Bluetooth…", action: #selector(pairBLE), keyEquivalent: "")
+    private let toggle = NSMenuItem(title: "Enable Bluetooth", action: #selector(toggleBLE), keyEquivalent: "")
+    private var enabled: Bool { !UserDefaults.standard.bool(forKey: "disableBluetooth") }
     private final class Link {
         let peripheral: CBPeripheral
         var messageChar: CBCharacteristic?
@@ -50,19 +61,26 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
-        let title = NSMenuItem(title: "WhisperBridge Bluetooth (text only)", action: nil, keyEquivalent: "")
+        let title = NSMenuItem(title: "Whisper Bridge", action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
-        for item in [stateLine, iphoneLine, receiverLine, lastLine] {
+        for item in [stateLine, phoneLine, receiverLine, lastLine] {
             item.isEnabled = false
             menu.addItem(item)
         }
         privacyItem.target = self
         menu.addItem(privacyItem)
         menu.addItem(.separator())
-        let pair = NSMenuItem(title: "Pair iPhone…", action: #selector(showPairWindow), keyEquivalent: "p")
-        pair.target = self
-        menu.addItem(pair)
+        for item in [wifi, tail, ble, toggle] {
+            item.target = self
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(.separator())
+        for item in [power, login] {
+            item.target = self
+            menu.addItem(item)
+        }
         let logItem = NSMenuItem(title: "Show Log", action: #selector(showLog), keyEquivalent: "l")
         logItem.target = self
         menu.addItem(logItem)
@@ -72,41 +90,77 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
         refresh()
         Log.write("launched v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?") on \(macName), receiver port \(port), token file \(PairingLink.readToken().isEmpty ? "MISSING" : "present")")
 
-        central = CBCentralManager(delegate: self, queue: .main)
+        if enabled { central = CBCentralManager(delegate: self, queue: .main) }
+        else { radio = .disabled }
         checkReceiver()
         receiverTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             self?.checkReceiver()
         }
     }
 
-    func menuWillOpen(_ menu: NSMenu) { checkReceiver() }
+    func menuWillOpen(_ menu: NSMenu) {
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        checkReceiver()
+    }
+
+    @objc private func toggleLogin() {
+        do {
+            let service = SMAppService.mainApp
+            if service.status == .enabled { try service.unregister() }
+            else if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            else { try service.register() }
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    @objc private func toggleReceiver() {
+        if paused {
+            paused = false
+            receiver = newReceiver()
+            receiverDetail = "Starting receiver…"
+            receiverUp = nil
+            checkReceiver()
+        } else if receiver.ownsReceiver {
+            paused = true
+            receiver.stop()
+            pairWindow?.close()
+            routes = nil
+            receiverDetail = "Receiver stopped"
+            receiverUp = false
+        }
+    }
 
     // MARK: - Status display
 
     private func refresh() {
         guard statusItem != nil else { return }
         let symbol: String
+        power.title = paused ? "Start receiver" : "Stop receiver"
+        power.isHidden = !paused && !receiver.ownsReceiver
+        toggle.state = enabled ? .on : .off
+        wifi.isEnabled = networkLink(routes?.lan_ip) != nil
+        tail.isEnabled = networkLink(routes?.tail_ip) != nil
+        ble.isEnabled = receiverUp == true && !PairingLink.readToken().isEmpty
         switch radio {
+        case .disabled: stateLine.title = "Bluetooth disabled"; symbol = "keyboard"
         case .starting:     stateLine.title = "Bluetooth: starting…"; symbol = "antenna.radiowaves.left.and.right"
-        case .unauthorized: stateLine.title = "⚠️ Bluetooth permission needed — click below to allow"
+        case .unauthorized: stateLine.title = "Bluetooth permission needed"
                             symbol = "exclamationmark.triangle"
         case .poweredOff:   stateLine.title = "⚠️ Bluetooth is off"; symbol = "antenna.radiowaves.left.and.right.slash"
         case .unsupported:  stateLine.title = "⚠️ Bluetooth LE not available"; symbol = "antenna.radiowaves.left.and.right.slash"
         case .failed(let why): stateLine.title = "⚠️ \(why)"; symbol = "exclamationmark.triangle"
         case .scanning:
-            stateLine.title = "Bluetooth: on — looking for iPhones with Whisper Bridge open"
+            stateLine.title = "Bluetooth listening"
             symbol = subscribedCount == 0 ? "antenna.radiowaves.left.and.right" : "iphone.radiowaves.left.and.right"
         }
         privacyItem.isHidden = radio != .unauthorized
         let connecting = links.count - subscribedCount
-        iphoneLine.title = subscribedCount == 0
-            ? (connecting > 0 ? "iPhone: connecting…" : "iPhone: not connected (open Whisper Bridge on a Bluetooth profile)")
-            : (subscribedCount == 1 ? "iPhone: connected" : "iPhones: \(subscribedCount) connected")
-        switch receiverUp {
-        case .none:        receiverLine.title = "Receiver (port \(port)): checking…"
-        case .some(true):  receiverLine.title = "Receiver (port \(port)): reachable ✓"
-        case .some(false): receiverLine.title = "⚠️ Receiver (port \(port)): not running — start Whisper Bridge"
-        }
+        phoneLine.title = subscribedCount == 0
+            ? (connecting > 0 ? "Connecting to phone…" : "No Bluetooth phones connected")
+            : (subscribedCount == 1 ? "One phone connected" : "phones: \(subscribedCount) connected")
+        phoneLine.isHidden = radio != .scanning
+        receiverLine.title = receiverDetail
         if let (date, text) = lastMessage {
             let time = DateFormatter.localizedString(from: date, dateStyle: .none, timeStyle: .short)
             lastLine.title = "Last message \(time): \(text)"
@@ -114,23 +168,53 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
             lastLine.title = "Last message: none yet"
         }
 
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "WhisperBridge Bluetooth")
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Whisper Bridge")
         image?.isTemplate = true
         statusItem.button?.image = image
-        statusItem.button?.appearsDisabled = radio != .scanning
-        statusItem.button?.toolTip = [stateLine.title, iphoneLine.title, receiverLine.title].joined(separator: "\n")
+        statusItem.button?.appearsDisabled = receiverUp != true
+        statusItem.button?.toolTip = [stateLine.title, phoneLine.title, receiverLine.title].joined(separator: "\n")
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        receiverTimer?.invalidate()
+        receiver.stop()
+    }
+
+    @objc private func toggleBLE() {
+        UserDefaults.standard.set(enabled, forKey: "disableBluetooth")
+        if enabled {
+            central = CBCentralManager(delegate: self, queue: .main)
+            radio = .starting
+        } else {
+            if central?.state == .poweredOn {
+                central.stopScan()
+                for link in links.values { central.cancelPeripheralConnection(link.peripheral) }
+            }
+            central?.delegate = nil
+            central = nil
+            links.removeAll()
+            radio = .disabled
+        }
     }
 
     private func checkReceiver() {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/health")!, timeoutInterval: 3)
-        request.httpMethod = "GET"
-        URLSession.shared.dataTask(with: request) { [weak self] _, response, _ in
-            let up = (response as? HTTPURLResponse)?.statusCode == 200
-            DispatchQueue.main.async {
-                if self?.receiverUp != up { Log.write("receiver /health: \(up ? "up" : "DOWN")") }
-                self?.receiverUp = up
+        guard !paused else { return }
+        receiver.check { [weak self] state in
+            guard let self else { return }
+            self.routes = nil
+            switch state {
+            case .ready(let routes):
+                self.routes = routes
+                self.receiverDetail = "Receiver ready on port \(self.port)"
+                self.receiverUp = true
+            case .unavailable(let reason):
+                self.receiverDetail = reason
+                self.receiverUp = false
+            case .starting:
+                self.receiverDetail = "Starting receiver…"
+                self.receiverUp = nil
             }
-        }.resume()
+        }
     }
 
     @objc private func showLog() {
@@ -144,24 +228,40 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
 
     // MARK: - Pair window
 
-    @objc private func showPairWindow() {
-        pairWindow?.close()
-        // Token is read fresh, kept only in this window's memory, never logged.
-        let token = PairingLink.readToken()
-        let link = PairingLink.bluetooth(token: token, macName: macName, port: port)
+    private func networkLink(_ host: String?) -> String? {
+        PairingLink.network(host: host, token: PairingLink.readToken(), macName: macName, port: port)
+    }
 
-        let qr = NSImageView(image: Self.qrImage(link, side: 280) ?? NSImage())
+    @objc private func pairWiFi() { showPairWindow(networkLink(routes?.lan_ip), route: "Wi-Fi") }
+    @objc private func pairTail() { showPairWindow(networkLink(routes?.tail_ip), route: "Tailscale") }
+    @objc private func pairBLE() {
+        if !enabled { toggleBLE() }
+        let token = PairingLink.readToken()
+        guard !token.isEmpty else { return }
+        showPairWindow(PairingLink.bluetooth(token: token, macName: macName, port: port), route: "Bluetooth")
+    }
+
+    private func showPairWindow(_ link: String?, route: String) {
+        guard let link, let image = Self.qrImage(link, side: 280) else { checkReceiver(); return }
+        pairWindow?.close()
+        let qr = NSImageView(image: image)
         qr.imageScaling = .scaleNone
-        let heading = NSTextField(labelWithString: "Pair iPhone over Bluetooth")
-        heading.font = .boldSystemFont(ofSize: 15)
+        qr.wantsLayer = true
+        qr.layer?.backgroundColor = NSColor.white.cgColor
+        qr.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        qr.heightAnchor.constraint(equalToConstant: 300).isActive = true
+        let heading = NSTextField(labelWithString: "Pair over \(route)")
+        heading.font = .boldSystemFont(ofSize: 17)
+        let detail: String
+        switch route {
+        case "Bluetooth": detail = "Keep the app open on your phone for text and keys. Tap Test to check the link."
+        case "Tailscale": detail = "Sign in to the same Tailscale network on both devices."
+        default: detail = "Connect both devices to the same local network."
+        }
         let steps = NSTextField(wrappingLabelWithString:
-            "On the iPhone: Whisper Bridge → Settings → Scan, and point at this code.\n" +
-            "It creates “\(macName) · Bluetooth” and switches to it. Keep Whisper Bridge open on the " +
-            "iPhone: this Mac connects to it within a few seconds. Then tap Test.")
+            "In Whisper Bridge on your phone, choose Scan QR and point the camera here.\n" + detail)
         steps.preferredMaxLayoutWidth = 300
-        let warning = NSTextField(wrappingLabelWithString: token.isEmpty
-            ? "⚠️ No receiver token found at \(PairingLink.tokenPath). The link has no token, so sending only works if the receiver doesn't require one."
-            : "This code contains your receiver token. Don't share it.")
+        let warning = NSTextField(wrappingLabelWithString: "This code grants access to your Mac. Keep it private.")
         warning.preferredMaxLayoutWidth = 300
         warning.textColor = .secondaryLabelColor
         warning.font = .systemFont(ofSize: 11)
@@ -182,7 +282,7 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 520),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "Pair iPhone"
+        window.title = "Whisper Bridge"
         window.contentView = stack
         window.isReleasedWhenClosed = false
         window.delegate = PairCopyTarget.shared   // forget the link when closed
@@ -230,15 +330,15 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
     }
 
     private func startScanning() {
-        guard central.state == .poweredOn else { return }
-        // iPhones already linked to this Mac at the system level don't show up in scans.
+        guard central?.state == .poweredOn else { return }
+        // phones already linked to this Mac at the system level don't show up in scans.
         for p in central.retrieveConnectedPeripherals(withServices: [CBUUID(string: BLEProtocol.serviceUUID)])
         where links[p.identifier] == nil {
-            Log.write("system-connected iPhone \(Self.short(p.identifier)) — connecting")
+            Log.write("system-connected phone \(Self.short(p.identifier)) · connecting")
             connect(p)
         }
         if !central.isScanning {
-            Log.write("scanning for iPhones")
+            Log.write("scanning for phones")
             central.scanForPeripherals(withServices: [CBUUID(string: BLEProtocol.serviceUUID)],
                                        options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         }
@@ -253,7 +353,7 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
         // A connect that never completes is cancelled so the next advertisement retries.
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             guard let self, let current = self.links[p.identifier], current === link, !link.subscribed else { return }
-            Log.write("connect/setup to \(Self.short(p.identifier)) timed out at state \(p.state.rawValue) — cancelling")
+            Log.write("connect/setup to \(Self.short(p.identifier)) timed out at state \(p.state.rawValue) · cancelling")
             self.central.cancelPeripheralConnection(p)
             self.links[p.identifier] = nil
             self.refresh()
@@ -261,18 +361,17 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
         }
     }
 
-    /// Scanning without duplicates reports each iPhone once; restart to see it again.
+    /// Scanning without duplicates reports each phone once; restart to see it again.
     private func restartScan() {
-        guard central.state == .poweredOn else { return }
+        guard central?.state == .poweredOn else { return }
         central.stopScan()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.startScanning() }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? "?"
         guard links[peripheral.identifier] == nil else { return }
-        Log.write("didDiscover \(Self.short(peripheral.identifier)) \"\(name)\" RSSI \(RSSI) — connecting")
+        Log.write("didDiscover \(Self.short(peripheral.identifier)) RSSI \(RSSI) · connecting")
         connect(peripheral)
     }
 
@@ -292,7 +391,7 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
         Log.write("didDisconnect \(Self.short(peripheral.identifier)): \(error.map(Log.describe) ?? "clean")")
         links[peripheral.identifier] = nil
         refresh()
-        restartScan()   // auto-reconnect when the iPhone advertises again
+        restartScan()   // auto-reconnect when the phone advertises again
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
@@ -325,11 +424,11 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
             return
         }
         link.subscribed = characteristic.isNotifying
-        Log.write("subscribed to iPhone \(Self.short(peripheral.identifier)); \(subscribedCount) connected")
+        Log.write("subscribed to phone \(Self.short(peripheral.identifier)); \(subscribedCount) connected")
         refresh()
-        // Sealed hello: tells the iPhone this Mac's name and lets it check the pairing.
+        // Sealed hello: tells the phone this Mac's name and lets it check the pairing.
         let token = PairingLink.readToken()
-        if let hello = ReceiverForwarder.seal(.hello(mac: macName), token: token) {
+        if !token.isEmpty, let hello = ReceiverForwarder.seal(.hello(mac: macName), token: token) {
             write(hello, to: link)
         }
     }
@@ -363,25 +462,30 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
     }
 
     private func handle(id: UInt16, payload: Data, link: Link) {
+        guard receiverUp == true else {
+            sendAck(BLEAck(id: id, ok: false, message: "Check the Mac receiver"), to: link,
+                    sealed: true, token: PairingLink.readToken())
+            return
+        }
         // Read per message so a re-paired or rotated receiver token applies at once.
         let token = PairingLink.readToken()
         switch forwarder.decide(sealed: payload, token: token, replay: &replay) {
         case .refuse(let reason):
             Log.write("message \(id) refused: \(reason)")
-            lastMessage = (Date(), "refused — \(reason)")
-            // Plain (unsealed) error ack: the iPhone may hold the wrong key. It only
+            lastMessage = (Date(), "refused · \(reason)")
+            // Plain (unsealed) error ack: the phone may hold the wrong key. It only
             // accepts unsealed acks that report failure, so this can't fake "Sent".
             sendAck(BLEAck(id: id, ok: false, message: reason), to: link, sealed: false)
         case .forward(let request, let isProbe):
-            URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            LocalReceiver.session.dataTask(with: request) { [weak self] data, response, error in
                 let status = (response as? HTTPURLResponse)?.statusCode
                 let ack = ReceiverForwarder.ack(id: id, isProbe: isProbe, status: status, body: data,
                                                 error: error?.localizedDescription)
                 DispatchQueue.main.async {
                     guard let self else { return }
                     Log.write("message \(id) \(isProbe ? "probe" : "send") → receiver HTTP \(status.map(String.init) ?? "no answer (\(error?.localizedDescription ?? "?"))") → ack ok=\(ack.ok)")
-                    self.receiverUp = status != nil
-                    self.lastMessage = (Date(), isProbe ? "Test from iPhone — \(ack.message)" : ack.message)
+                    if status == nil || status == 401 { self.checkReceiver() }
+                    self.lastMessage = (Date(), isProbe ? "Test from phone · \(ack.message)" : ack.message)
                     self.sendAck(ack, to: link, sealed: true, token: token)
                 }
             }.resume()
@@ -396,7 +500,7 @@ final class BluetoothHelper: NSObject, NSApplicationDelegate, NSMenuDelegate, CB
 
     private func write(_ data: Data, to link: Link) {
         guard let ackChar = link.ackChar, link.peripheral.state == .connected else {
-            Log.write("ack dropped: iPhone \(Self.short(link.peripheral.identifier)) not connected")
+            Log.write("ack dropped: phone \(Self.short(link.peripheral.identifier)) not connected")
             return
         }
         link.peripheral.writeValue(data, for: ackChar, type: .withResponse)
@@ -447,7 +551,7 @@ final class PairCopyTarget: NSObject, NSWindowDelegate {
     @objc func copy(_ sender: Any?) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(link, forType: .string)
-        feedback?.stringValue = "Copied — paste it in Settings → Paste pairing link"
+        feedback?.stringValue = "Copied"
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -461,7 +565,7 @@ private extension Int {
 }
 
 let app = NSApplication.shared
-let helper = BluetoothHelper()
+let helper = BridgeApp()
 app.delegate = helper
 app.setActivationPolicy(.accessory)
 app.run()

@@ -5,11 +5,7 @@
     android:layout_height="match_parent"
     android:background="@color/bg">
 
-    <!-- Liquid-glass ambient backdrop: drifting color blobs behind the frost -->
-    <FrameLayout
-        android:id="@+id/ambientLayer"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+
 
     <com.whisperbridge.LockableScrollView
         android:id="@+id/scrollRoot"
@@ -22,8 +18,8 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="20dp"
-        android:paddingTop="20dp"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="16dp"
         android:paddingBottom="36dp">
 
         <!-- Brand bar -->
@@ -60,22 +56,15 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Not connected"
+                    android:text="No computer selected"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp" />
             </LinearLayout>
 
-            <ImageView
-                android:id="@+id/statusDot"
-                android:layout_width="10dp"
-                android:layout_height="10dp"
-                android:layout_marginEnd="12dp"
-                android:src="@drawable/status_dot" />
-
             <ImageButton
                 android:id="@+id/btnSettings"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Settings"
                 android:padding="10dp"
@@ -90,31 +79,83 @@
             android:layout_marginTop="18dp"
             android:background="@drawable/gradient_accent" />
 
-        <!-- Profile switcher -->
-        <HorizontalScrollView
+        <LinearLayout
+            android:id="@+id/workspace"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:scrollbars="none">
+            android:layout_marginTop="16dp"
+            android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/composerPane"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/setupCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            app:cardCornerRadius="24dp"
+            app:cardBackgroundColor="@color/card_bg"
+            app:cardElevation="0dp"
+            app:strokeWidth="1dp"
+            app:strokeColor="@color/border">
 
             <LinearLayout
-                android:id="@+id/profileChipRow"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal" />
-        </HorizontalScrollView>
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Pair a computer"
+                    android:textSize="22sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_primary" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginVertical="10dp"
+                    android:text="Open Whisper Bridge on your computer and choose Wi-Fi, Tailscale or Bluetooth. Scan its code here."
+                    android:textSize="16sp"
+                    android:textColor="@color/text_secondary" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/scanFirst"
+                    style="@style/WB.IconStartButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="52dp"
+                    android:text="Scan QR"
+                    app:backgroundTint="@color/accent"
+                    app:icon="@drawable/ic_qr" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/enterDetails"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="Enter details or paste a link"
+                    android:textColor="@color/accent" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
        <!-- Compose card -->
        <com.google.android.material.card.MaterialCardView
             android:id="@+id/composeCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            app:cardBackgroundColor="@color/glass_card"
-            app:cardCornerRadius="28dp"
+            android:layout_marginTop="0dp"
+            app:cardBackgroundColor="@color/card_bg"
+            app:cardCornerRadius="24dp"
             app:cardElevation="0dp"
-            app:strokeColor="@color/glass_border"
+            app:strokeColor="@color/border"
             app:strokeWidth="1dp">
 
             <LinearLayout
@@ -123,15 +164,39 @@
                 android:orientation="vertical"
                 android:padding="20dp">
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/destination"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="54dp"
+                    android:gravity="start|center_vertical"
+                    android:textAlignment="viewStart"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_primary"
+                    app:cornerRadius="16dp"
+                    app:icon="@drawable/ic_chevron_down"
+                    app:iconGravity="end" />
+
+                <TextView
+                    android:id="@+id/routeDetail"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:gravity="center_vertical"
+                    android:accessibilityLiveRegion="polite"
+                    android:textSize="14sp"
+                    android:textColor="@color/text_secondary" />
+
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Compose"
-                    android:textAllCaps="true"
-                    android:textColor="@color/text_tertiary"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:letterSpacing="0.08" />
+                    android:labelFor="@id/etText"
+                    android:text="Draft"
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
 
                 <EditText
                     android:id="@+id/etText"
@@ -140,7 +205,8 @@
                     android:layout_marginTop="12dp"
                     android:background="@drawable/bg_field_round"
                     android:gravity="top"
-                    android:hint="Type or paste, or share from Wispr Flow…"
+                    android:hint="Type or dictate…"
+                    android:maxLines="10"
                     android:imeOptions="actionSend"
                     android:inputType="textMultiLine|textCapSentences"
                     android:minLines="4"
@@ -151,59 +217,119 @@
                     android:lineSpacingExtra="4dp" />
 
                 <LinearLayout
+                    android:id="@+id/actions"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:orientation="horizontal">
+                    android:orientation="vertical">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSend"
-                        style="@style/WB.IconTopButton"
-                        android:layout_width="0dp"
-                        android:layout_height="64dp"
-                        android:layout_weight="1"
-                        android:text="Type"
-                        app:backgroundTint="@color/accent"
-                        app:icon="@drawable/ic_send"
-                        app:iconTint="@android:color/white" />
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/cbEnterAfter"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="52dp"
+                        android:layout_marginVertical="6dp"
+                        android:text="Press Enter after sending"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="14sp" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnEnter"
-                        style="@style/WB.IconTopOutlined"
-                        android:layout_width="0dp"
-                        android:layout_height="64dp"
-                        android:layout_marginStart="10dp"
-                        android:layout_weight="1"
-                        android:text="Enter"
-                        android:textColor="@color/accent"
-                        app:icon="@drawable/ic_enter"
-                        app:iconTint="@color/accent" />
+                    <LinearLayout
+                        android:id="@+id/sendRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnClipboard"
-                        style="@style/WB.IconTopOutlined"
-                        android:layout_width="0dp"
-                        android:layout_height="64dp"
-                        android:layout_marginStart="10dp"
-                        android:layout_weight="1"
-                        android:text="Copy"
-                        android:textColor="@color/text_primary"
-                        app:icon="@drawable/ic_clipboard"
-                        app:iconTint="@color/accent" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSend"
+                            style="@style/WB.IconStartButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="52dp"
+                            android:layout_weight="1"
+                            android:text="Send"
+                            app:backgroundTint="@color/accent"
+                            app:icon="@drawable/ic_send" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnClipboard"
+                            style="@style/WB.IconStartOutlined"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="52dp"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1"
+                            android:text="Copy"
+                            android:contentDescription="Copy to computer clipboard"
+                            android:textColor="@color/text_primary"
+                            app:icon="@drawable/ic_clipboard" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/keyRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTab"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginHorizontal="2dp"
+                            android:minHeight="52dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="2dp"
+                            android:text="Tab"
+                            android:textSize="13sp"
+                            android:textColor="@color/text_primary"
+                            app:cornerRadius="14dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnBackspace"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1.65"
+                            android:layout_marginHorizontal="2dp"
+                            android:minHeight="52dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="2dp"
+                            android:text="Backspace"
+                            android:textSize="13sp"
+                            android:textColor="@color/text_primary"
+                            app:cornerRadius="14dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnEnter"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginHorizontal="2dp"
+                            android:minHeight="52dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="2dp"
+                            android:text="Enter"
+                            android:textSize="13sp"
+                            android:textColor="@color/text_primary"
+                            app:cornerRadius="14dp" />
+
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/deliveryResult"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:accessibilityLiveRegion="polite"
+                        android:visibility="gone"
+                        android:textSize="14sp" />
                 </LinearLayout>
-
-                <CheckBox
-                    android:id="@+id/cbEnterAfter"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:text="Press Enter after typing"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="13sp"
-                    android:buttonTint="@color/accent"
-                    android:minHeight="40dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+
+        </LinearLayout>
 
        <!-- Mouse / trackpad -->
        <com.google.android.material.card.MaterialCardView
@@ -211,10 +337,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            app:cardBackgroundColor="@color/glass_card"
-            app:cardCornerRadius="28dp"
+            app:cardBackgroundColor="@color/card_bg"
+            app:cardCornerRadius="24dp"
             app:cardElevation="0dp"
-            app:strokeColor="@color/glass_border"
+            app:strokeColor="@color/border"
             app:strokeWidth="1dp">
 
             <LinearLayout
@@ -242,8 +368,8 @@
 
                     <ImageButton
                         android:id="@+id/btnPinTrackpad"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="Pin trackpad"
                         android:padding="8dp"
@@ -379,32 +505,6 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Tip callout -->
-        <LinearLayout
-            android:id="@+id/tipCallout"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:background="@drawable/bg_soft_round"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:padding="16dp">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:src="@drawable/ic_link"
-                android:contentDescription="Tip" />
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:layout_weight="1"
-                android:lineSpacingExtra="4dp"
-                android:text="In Wispr Flow, transcribe your text → tap Share → Whisper Bridge."
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>
 </com.whisperbridge.LockableScrollView>
