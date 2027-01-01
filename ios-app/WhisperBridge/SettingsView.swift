@@ -17,6 +17,9 @@ struct SettingsView: View {
     @AppStorage("trackpad_speed") private var speed = 5
     @AppStorage("tap_to_click") private var tapToClick = false
     @AppStorage("natural_scroll") private var naturalScroll = false
+    @AppStorage(VoiceCleanup.preferenceKey) private var voiceCleanup = true
+    @Environment(\.dynamicTypeSize) private var type
+    @StateObject private var sample = Draft(text: VoiceCleanup.sample)
 
     private var colors: AppPalette { .palette(for: theme.mode) }
     private var isBLE: Bool { transport == .bluetooth }
@@ -27,6 +30,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                draftTools
                 Section("Pair a computer") {
                     Button("Scan QR", systemImage: "qrcode.viewfinder") { scan = true }
                     Button("Paste pairing link", systemImage: "doc.on.clipboard") {
@@ -65,6 +69,46 @@ struct SettingsView: View {
             .transaction { if reduceMotion { $0.animation = nil } }
         }
         .interactiveDismissDisabled(testing)
+    }
+
+    private var draftMode: some View {
+        Picker("Draft mode", selection: $voiceCleanup) {
+            Text("Voice Cleanup").tag(true)
+            Text("Verbatim").tag(false)
+        }
+        .accessibilityIdentifier("draftMode")
+    }
+
+    private var draftTools: some View {
+        Section {
+            if type.isAccessibilitySize {
+                draftMode.pickerStyle(.inline)
+            } else {
+                draftMode.pickerStyle(.segmented)
+            }
+            if voiceCleanup, VoiceCleanup.unavailableReason == nil {
+                DisclosureGroup("Try a sample") {
+                    Text(sample.text)
+                        .font(.callout)
+                        .accessibilityIdentifier("cleanupSample")
+                    CleanupButton(draft: sample, isSample: true)
+                    if let note = sample.cleanupNote {
+                        Text(note).font(.footnote).foregroundStyle(colors.textSecondary)
+                    }
+                }
+            }
+        } header: {
+            Text("Draft")
+        } footer: {
+            if !voiceCleanup {
+                Text("Clean Up is hidden. Send and Copy use the text in your draft.")
+            } else if let reason = VoiceCleanup.unavailableReason {
+                Text("\(reason). You can still send your draft as written.")
+            } else {
+                Text("Tap Clean Up to edit your draft with \(VoiceCleanup.modelName) on this device. Review the changes or restore the original. Send and Copy use the text you see.")
+            }
+        }
+        .listRowBackground(colors.card)
     }
 
     private var connection: some View {

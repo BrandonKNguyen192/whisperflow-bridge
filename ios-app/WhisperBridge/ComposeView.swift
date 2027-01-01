@@ -1,38 +1,6 @@
 import SwiftUI
 import WhisperBridgeCore
 
-/// A window keeps its unsent text through navigation and folding, in memory only.
-@MainActor
-final class Draft: ObservableObject {
-    @Published var text = ""
-    @Published var enterAfter = false
-    @Published var sending = false
-    @Published var result: BridgeClient.Result?
-
-    func send(to profile: Profile, mode: String) async {
-        let key = BridgeClient.keyNames[mode] != nil
-        let payload = key ? "" : text
-        guard profile.isConfigured, !sending,
-              key || !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        sending = true
-        result = nil
-        defer { sending = false }
-        let enter = mode == "type" && enterAfter
-        let response: BridgeClient.Result
-        if profile.transport == .bluetooth {
-            response = await BluetoothBridge.shared.send(
-                text: payload, mode: mode, enterAfter: enter, token: profile.token)
-        } else {
-            response = await BridgeClient.live.sendText(
-                host: profile.host, port: profile.port, text: payload, mode: mode,
-                token: profile.token, enterAfter: enter)
-        }
-        // Typing the next sentence while the receiver replies must never erase it.
-        if response.ok, mode == "type", text == payload { text = "" }
-        result = .init(ok: response.ok, message: "\(profile.displayName) · \(response.message)")
-    }
-}
-
 struct ComposeView: View {
     @EnvironmentObject private var profiles: ProfileStore
     @EnvironmentObject private var theme: ThemeStore
@@ -42,6 +10,7 @@ struct ComposeView: View {
     @Binding var showSettings: Bool
     @State private var scanning = false
     @State private var wide = false
+    @AppStorage(VoiceCleanup.preferenceKey) private var voiceCleanup = true
     @FocusState private var editing: Bool
     @ObservedObject private var link = BluetoothBridge.shared
 
@@ -64,8 +33,8 @@ struct ComposeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if paired { Button("Scan QR", systemImage: "qrcode.viewfinder") { scanning = true }.disabled(draft.sending) }
-                Button("Settings", systemImage: "gearshape") { showSettings = true }.disabled(draft.sending)
+                if paired { Button("Scan QR", systemImage: "qrcode.viewfinder") { scanning = true }.disabled(draft.busy) }
+                Button("Settings", systemImage: "gearshape") { showSettings = true }.disabled(draft.busy)
             }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -183,7 +152,7 @@ struct ComposeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(draft.sending)
+        .disabled(draft.busy)
         .accessibilityHint("Choose a computer or change its connection")
     }
 
@@ -193,12 +162,20 @@ struct ComposeView: View {
                 destination(active)
                 Divider()
             }
-            HStack {
-                Text("Draft").font(.headline)
-                Spacer()
-                if !draft.text.isEmpty {
-                    Text("\(draft.text.count) characters")
-                        .font(.footnote.monospacedDigit()).foregroundStyle(colors.textSecondary)
+            let header = type > .xLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 10))
+            header {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Draft").font(.headline)
+                    if !draft.text.isEmpty {
+                        Text("\(draft.text.count) characters")
+                            .font(.footnote.monospacedDigit()).foregroundStyle(colors.textSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if voiceCleanup || draft.canRestore {
+                    CleanupButton(draft: draft)
+                        .layoutPriority(1)
                 }
             }
             TextField("Draft", text: $draft.text, prompt: Text("Type or dictate…").foregroundStyle(colors.textSecondary), axis: .vertical)
@@ -210,17 +187,27 @@ struct ComposeView: View {
                 .padding(14)
                 .background(colors.input, in: .rect(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(editing ? accent : colors.border, lineWidth: 1))
+            if voiceCleanup, !draft.canRestore {
+                if let note = draft.cleanupNote ?? VoiceCleanup.unavailableReason {
+                    Text(note)
+                        .font(.footnote).foregroundStyle(colors.textSecondary)
+                }
+            }
             if paired {
                 Toggle("Press Enter after sending", isOn: $draft.enterAfter)
-                    .font(.subheadline).frame(minHeight: 44).disabled(draft.sending)
+                    .font(.subheadline).frame(minHeight: 44).disabled(draft.busy)
                 let actions = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
                 GlassEffectContainer(spacing: 8) {
                     VStack(spacing: 12) {
                         actions {
                             Button { send("type") } label: {
                                 HStack {
-                                    if draft.sending { ProgressView() }
-                                    else { Label("Send", systemImage: "arrow.up.circle.fill").foregroundStyle(accent.readableInk) }
+                                    if draft.phase == .delivering {
+                                        ProgressView().tint(accent.readableInk)
+                                        Text("Sending…").foregroundStyle(accent.readableInk)
+                                    } else {
+                                        Label("Send", systemImage: "arrow.up.circle.fill").foregroundStyle(accent.readableInk)
+                                    }
                                 }
                                 .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                             }
@@ -233,14 +220,14 @@ struct ComposeView: View {
                             .buttonStyle(.glass)
                             .accessibilityLabel("Copy to computer clipboard")
                         }
-                        .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(!draft.hasText)
                         actions {
                             key("Tab", "arrow.right.to.line", "tab")
                             key("Backspace", "delete.left", "backspace")
                             key("Enter", "return", "enter")
                         }
                     }
-                    .disabled(draft.sending)
+                    .disabled(draft.busy)
                 }
             }
         }
@@ -264,5 +251,45 @@ struct ComposeView: View {
     private func send(_ mode: String) {
         guard let active else { return }
         Task { await draft.send(to: active, mode: mode) }
+    }
+}
+
+/// Settings uses the same explicit action on an independent example draft.
+struct CleanupButton: View {
+    @ObservedObject var draft: Draft
+    var isSample = false
+
+    var body: some View {
+        Group {
+            if draft.canRestore {
+                Button("Restore Original", systemImage: "arrow.uturn.backward") {
+                    draft.restoreOriginal()
+                }
+                .accessibilityIdentifier(isSample ? "restoreSample" : "restoreOriginal")
+                .accessibilityHint("Replaces the edit with your original text.")
+            } else {
+                Button {
+                    Task { await draft.cleanUp() }
+                } label: {
+                    if draft.phase == .cleaning {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text("Cleaning…")
+                        }
+                    } else {
+                        Label("Clean Up", systemImage: "sparkles")
+                    }
+                }
+                .disabled(!draft.hasText || VoiceCleanup.unavailableReason != nil)
+                .accessibilityIdentifier(isSample ? "cleanUpSample" : "cleanUp")
+                .accessibilityHint("Edits the text on this device for review. Nothing is sent.")
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .disabled(draft.busy)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

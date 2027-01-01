@@ -49,11 +49,13 @@ type those sensitive details by hand.
 
 ## 4. Compose And Send
 
-1. Choose a computer profile from the pills at the top of Compose.
-2. Type or paste text into the compose field.
-3. Tap **Send** to paste into the focused field on the computer.
-4. Tap **Enter** to send Return, or enable **Enter after** before typing.
-5. Tap **Copy** to update the computer clipboard without pasting.
+1. Choose a computer from the menu above **Draft**.
+2. Type, dictate or paste into the draft. Review the original text.
+3. Optionally tap **Clean Up** to edit it on this device. Review the result, tap **Restore Original** to undo it, or edit it yourself. Manual edits clear the restore option.
+4. Tap **Send** to paste the visible text into the focused field on the computer. Enable **Press Enter after sending** to send Return too.
+5. To put the visible text on the computer clipboard without pasting, tap **Copy** instead.
+
+In **Settings → Draft**, select **Voice Cleanup** to show the button or **Verbatim** to hide it. Open **Try a sample**, then tap **Clean Up** to test a fixed example without sending anything. If cleanup is unavailable or an edit fails validation, the draft stays unchanged.
 
 Click the destination text field on the computer before tapping **Send**.
 

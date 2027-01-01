@@ -4,6 +4,14 @@ Native SwiftUI companion for the Whisper Bridge desktop receiver, targeting
 iOS 26+ so it can use Liquid Glass materials. Speaks the exact same HTTP
 contract as the Android app. For Bluetooth, use the [combined Mac app](../mac-bluetooth/README.md).
 
+## Voice Cleanup
+
+Type, paste or dictate into **Draft**. Your original text appears first. Tap **Clean Up** to preview an edit in the same field. You can **Restore Original** until you edit the result or send it successfully. **Send**, Command-Return and **Copy** always use the visible text and never start cleanup.
+
+In **Settings → Draft**, **Voice Cleanup** shows the button and **Verbatim** hides it. Open **Try a sample** to see a fixed transcript, then tap **Clean Up** to test the model locally. Apple's on-device language model handles common typos, missing apostrophes, punctuation, capitalization, filler words and immediate repetitions. Review the wording before sending. Settings shows the active model or why it is unavailable.
+
+If you keep typing during cleanup, a late suggestion cannot overwrite your edits. If the model is unavailable, takes too long or returns an edit that fails the checks, your draft stays unchanged. Multiline text, links with a URL scheme, email addresses and drafts over 4,096 UTF-8 bytes also keep their original formatting. For code or commands, skip **Clean Up**.
+
 ## Requirements
 
 - Xcode 26+ (built with Xcode 27)
