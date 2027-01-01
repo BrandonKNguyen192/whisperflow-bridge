@@ -394,6 +394,27 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSMenuDelegate, CBCentra
         restartScan()   // auto-reconnect when the phone advertises again
     }
 
+    // The OS can keep the physical link alive when the phone app exits or
+    // switches profiles. A new service needs new characteristics and a hello.
+    func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        guard invalidatedServices.contains(where: { $0.uuid == CBUUID(string: BLEProtocol.serviceUUID) }),
+              let link = links[peripheral.identifier], link.peripheral === peripheral else { return }
+        Log.write("bridge service invalidated on \(Self.short(peripheral.identifier))")
+        endSubscription(link)
+    }
+
+    private func endSubscription(_ link: Link) {
+        link.subscribed = false
+        link.messageChar = nil
+        link.ackChar = nil
+        link.reassembler = BLEReassembler()
+        link.peripheral.delegate = nil
+        refresh()
+        // Keep this entry until didDisconnect so another scan cannot race
+        // the cancellation. Only this phone is affected.
+        central.cancelPeripheralConnection(link.peripheral)
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let service = peripheral.services?.first(where: { $0.uuid == CBUUID(string: BLEProtocol.serviceUUID) }) else {
             Log.write("service missing on \(Self.short(peripheral.identifier)): \(error.map(Log.describe) ?? "not found")")
@@ -417,13 +438,13 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSMenuDelegate, CBCentra
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard let link = links[peripheral.identifier] else { return }
-        if let error {
-            Log.write("subscribe FAILED on \(Self.short(peripheral.identifier)): \(Log.describe(error))")
-            central.cancelPeripheralConnection(peripheral)
+        guard let link = links[peripheral.identifier], characteristic === link.messageChar else { return }
+        guard error == nil, characteristic.isNotifying else {
+            Log.write("subscription ended on \(Self.short(peripheral.identifier)): \(error.map(Log.describe) ?? "notifications off")")
+            endSubscription(link)
             return
         }
-        link.subscribed = characteristic.isNotifying
+        link.subscribed = true
         Log.write("subscribed to phone \(Self.short(peripheral.identifier)); \(subscribedCount) connected")
         refresh()
         // Sealed hello: tells the phone this Mac's name and lets it check the pairing.
@@ -434,10 +455,10 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSMenuDelegate, CBCentra
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard let link = links[peripheral.identifier],
-              characteristic.uuid == CBUUID(string: BLEProtocol.messageCharacteristicUUID) else { return }
+        guard let link = links[peripheral.identifier], characteristic === link.messageChar else { return }
         if let error {
             Log.write("notification error from \(Self.short(peripheral.identifier)): \(Log.describe(error))")
+            endSubscription(link)
             return
         }
         guard let value = characteristic.value else { return }
@@ -456,8 +477,9 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSMenuDelegate, CBCentra
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        if let error {
+        if let error, let link = links[peripheral.identifier], characteristic === link.ackChar {
             Log.write("ack write FAILED to \(Self.short(peripheral.identifier)): \(Log.describe(error))")
+            endSubscription(link)
         }
     }
 
@@ -499,7 +521,8 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSMenuDelegate, CBCentra
     }
 
     private func write(_ data: Data, to link: Link) {
-        guard let ackChar = link.ackChar, link.peripheral.state == .connected else {
+        guard links[link.peripheral.identifier] === link, link.subscribed,
+              let ackChar = link.ackChar, link.peripheral.state == .connected else {
             Log.write("ack dropped: phone \(Self.short(link.peripheral.identifier)) not connected")
             return
         }
