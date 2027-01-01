@@ -11,6 +11,41 @@ final class VoiceCleanupTests: XCTestCase {
         XCTAssertTrue(VoiceCleanup.accepts("Đừng gửi tin nhắn.", for: "đừng gửi tin nhắn"))
     }
 
+    func testSpellingAndContractionCorrectionsCanBeReviewed() {
+        XCTAssertTrue(VoiceCleanup.accepts("This is a test.", for: "thsi is a tset"))
+        XCTAssertTrue(VoiceCleanup.accepts("This is a test.", for: "ths is ah tess"))
+        XCTAssertTrue(VoiceCleanup.accepts("This is a test.", for: "um thiss is an tes"))
+        XCTAssertTrue(VoiceCleanup.accepts("I don’t know.", for: "i dont know"))
+        XCTAssertTrue(VoiceCleanup.accepts("Do not cancel the 4:15 call with Sam.",
+                                          for: "uh don’t cancel the 4:15 call with Sam"))
+        XCTAssertTrue(VoiceCleanup.accepts("Ask Maya if we can move the demo to 3:30 on Friday.",
+                                          for: VoiceCleanup.sample))
+    }
+
+    func testSpellingToleranceDoesNotAllowSensitiveChanges() {
+        XCTAssertFalse(VoiceCleanup.accepts("Ask May.", for: "ask Maya"))
+        XCTAssertFalse(VoiceCleanup.accepts("Save to GitLab.", for: "save to GitLap"))
+        XCTAssertFalse(VoiceCleanup.accepts("Do cancel.", for: "dont cancel"))
+        XCTAssertFalse(VoiceCleanup.accepts("Can we go?", for: "can't we go"))
+        XCTAssertFalse(VoiceCleanup.accepts("Leave now.", for: "leave not"))
+        XCTAssertFalse(VoiceCleanup.accepts("Do not send $40.", for: "dont send $400"))
+        XCTAssertFalse(VoiceCleanup.accepts("Move the demo to 3:31.", for: "move teh demo to 3:30"))
+    }
+
+    @MainActor
+    func testCorrectedTyposAreReversibleWithoutDelivery() async {
+        let original = "um thsi is a tset"
+        let draft = Draft(text: original, cleaner: VoiceCleanup { _ in "This is a test." }) { _, _, _, _ in
+            XCTFail("A correction must never send text")
+            return .init(ok: false, message: "Unexpected")
+        }
+        await draft.cleanUp()
+        XCTAssertEqual(draft.text, "This is a test.")
+        XCTAssertNil(draft.cleanupNote)
+        draft.restoreOriginal()
+        XCTAssertEqual(draft.text, original)
+    }
+
     func testRejectsChangedMeaningOrGeneratedReply() {
         let text = "don't send Maya $450 at 3:30"
         for edit in ["", "Send Maya $450 at 3:30.", "Don't send Mia $450 at 3:30.",
