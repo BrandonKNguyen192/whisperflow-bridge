@@ -19,8 +19,7 @@ struct SettingsView: View {
     @AppStorage("natural_scroll") private var naturalScroll = false
     @AppStorage(VoiceCleanup.preferenceKey) private var voiceCleanup = true
     @Environment(\.dynamicTypeSize) private var type
-    @State private var showSample = false
-    @State private var sample: VoiceCleanup.Output?
+    @StateObject private var sample = Draft(text: VoiceCleanup.sample)
 
     private var colors: AppPalette { .palette(for: theme.mode) }
     private var isBLE: Bool { transport == .bluetooth }
@@ -31,7 +30,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                sending
+                draftTools
                 Section("Pair a computer") {
                     Button("Scan QR", systemImage: "qrcode.viewfinder") { scan = true }
                     Button("Paste pairing link", systemImage: "doc.on.clipboard") {
@@ -72,48 +71,41 @@ struct SettingsView: View {
         .interactiveDismissDisabled(testing)
     }
 
-    private var sendMode: some View {
-        Picker("Send mode", selection: $voiceCleanup) {
+    private var draftMode: some View {
+        Picker("Draft mode", selection: $voiceCleanup) {
             Text("Voice Cleanup").tag(true)
             Text("Verbatim").tag(false)
         }
-        .accessibilityIdentifier("sendMode")
+        .accessibilityIdentifier("draftMode")
     }
 
-    private var sending: some View {
+    private var draftTools: some View {
         Section {
             if type.isAccessibilitySize {
-                sendMode.pickerStyle(.inline)
+                draftMode.pickerStyle(.inline)
             } else {
-                sendMode.pickerStyle(.segmented)
+                draftMode.pickerStyle(.segmented)
             }
             if voiceCleanup, VoiceCleanup.unavailableReason == nil {
-                DisclosureGroup("Try a sample", isExpanded: $showSample) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(VoiceCleanup.sample).foregroundStyle(colors.textSecondary)
-                        if let sample {
-                            Text(sample.fallback ?? sample.text)
-                                .accessibilityIdentifier("cleanupSample")
-                        } else {
-                            ProgressView("Cleaning on this device…")
-                        }
-                    }
-                    .font(.callout)
-                    .task(id: showSample) {
-                        guard showSample, sample == nil else { return }
-                        sample = try? await VoiceCleanup.live.prepare(VoiceCleanup.sample)
+                DisclosureGroup("Try a sample") {
+                    Text(sample.text)
+                        .font(.callout)
+                        .accessibilityIdentifier("cleanupSample")
+                    CleanupButton(draft: sample, isSample: true)
+                    if let note = sample.cleanupNote {
+                        Text(note).font(.footnote).foregroundStyle(colors.textSecondary)
                     }
                 }
             }
         } header: {
-            Text("On Send")
+            Text("Draft")
         } footer: {
             if !voiceCleanup {
-                Text("Send delivers your draft exactly as written.")
+                Text("Clean Up is hidden. Send and Copy use the text in your draft.")
             } else if let reason = VoiceCleanup.unavailableReason {
-                Text("\(reason). Send uses Verbatim until cleanup is available.")
+                Text("\(reason). You can still send your draft as written.")
             } else {
-                Text("\(VoiceCleanup.modelName) removes fillers and fixes punctuation on this device. If the edit can’t be verified, Send uses the original. Copy always stays verbatim.")
+                Text("Tap Clean Up to edit your draft with \(VoiceCleanup.modelName) on this device. Review the changes or restore the original. Send and Copy use the text you see.")
             }
         }
         .listRowBackground(colors.card)

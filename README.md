@@ -18,7 +18,7 @@ The desktop receiver supports macOS, Ubuntu, and Windows. See [Privacy](PRIVACY.
 
 The bridge sends text and key presses. Dictation comes from your keyboard or a separate service such as Wispr Flow. For remote use, connect both devices to the same Tailscale network.
 
-On iPhone and iPad, [Voice Cleanup](ios-app/README.md#voice-cleanup) runs on the device when you tap **Send**. Turn off the switch next to **Draft** or select **Settings → On Send → Verbatim** for exact text. **Copy** always uses the original.
+On iPhone and iPad, your original transcript appears first. Tap **Clean Up** to [edit it on this device](ios-app/README.md#voice-cleanup), then review the result or tap **Restore Original**. **Send** and **Copy** use the text you see.
 
 ### Previously published versions
 

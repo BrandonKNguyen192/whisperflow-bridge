@@ -80,8 +80,8 @@ struct VoiceCleanup: Sendable {
         }
     }
 
-    // Automatic Send has no review step. Permit only punctuation, case, filler
-    // removal and repeated phrases. A paraphrase or changed fact fails closed.
+    // Keep the editable suggestion close to the transcript. Reject a paraphrase
+    // or changed fact before replacing any text in the editor.
     static func accepts(_ edited: String, for source: String) -> Bool {
         guard !edited.isEmpty, !edited.contains(where: \.isNewline), !edited.contains("\t"),
               edited.utf8.count <= source.utf8.count * 2 + 8 else { return false }

@@ -12,7 +12,7 @@ struct ContentView: View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
             SidebarView(showSettings: $showSettings)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260)
-                .disabled(draft.sending)
+                .disabled(draft.busy)
         } detail: {
             ComposeView(draft: draft, showSettings: $showSettings)
         }

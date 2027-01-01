@@ -7,7 +7,7 @@ Whisper Bridge is an open-source, peer-to-peer utility. The project does not ope
 ## Data handled
 
 - Dictated or pasted text is sent directly from your phone or tablet (Android or iOS) to the computer address selected by the user.
-- On iPhone and iPad, Voice Cleanup processes draft text with Apple's on-device model before Send. Each draft uses a fresh session. Whisper Bridge sends only the resulting text to the chosen computer, or the original if cleanup is skipped or fails. The cleanup feature does not record audio, save drafts or use a cloud model. Select Verbatim to bypass it.
+- On iPhone and iPad, tapping **Clean Up** starts a fresh session with Apple's on-device model. The edit stays on your device for review. The original is held in memory for **Restore Original** until you edit, restore or successfully send the draft. **Send** and **Copy** deliver the visible text to the selected computer without running the model. Voice Cleanup does not record audio, save drafts to disk or use a cloud model.
 - Connection profiles contain a computer name, host address, port, and authentication token. They are stored locally in the app's private storage (Android private storage; iOS Keychain for tokens).
 - The desktop receiver stores its authentication token locally in the current user's protected configuration directory.
 - The receiver keeps a short in-memory status preview for the local console. Dictation content is not written to logs unless the user explicitly starts the receiver with `--log-content`.

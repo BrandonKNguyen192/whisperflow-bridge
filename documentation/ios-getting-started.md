@@ -49,13 +49,13 @@ type those sensitive details by hand.
 
 ## 4. Compose And Send
 
-1. Choose a computer profile from the pills at the top of Compose.
-2. Type, dictate or paste into the draft. Voice Cleanup is on by default. Turn it off beside **Draft** or choose **Settings → On Send → Verbatim** for exact text.
-3. Tap **Send** to paste into the focused field on the computer.
-4. Tap **Enter** to send Return, or enable **Enter after** before typing.
-5. Tap **Copy** to put the original text on the computer clipboard without pasting.
+1. Choose a computer from the menu above **Draft**.
+2. Type, dictate or paste into the draft. Review the original text.
+3. Optionally tap **Clean Up** to edit it on this device. Review the result, tap **Restore Original** to undo it, or edit it yourself. Manual edits clear the restore option.
+4. Tap **Send** to paste the visible text into the focused field on the computer. Enable **Press Enter after sending** to send Return too.
+5. To put the visible text on the computer clipboard without pasting, tap **Copy** instead.
 
-**Settings → On Send** shows which on-device model is ready. Use **Try a sample** to see an edit without sending anything. If cleanup is unavailable or an edit fails validation, Send delivers the original and labels the result **Verbatim**.
+In **Settings → Draft**, select **Voice Cleanup** to show the button or **Verbatim** to hide it. Open **Try a sample**, then tap **Clean Up** to test a fixed example without sending anything. If cleanup is unavailable or an edit fails validation, the draft stays unchanged.
 
 Click the destination text field on the computer before tapping **Send**.
 

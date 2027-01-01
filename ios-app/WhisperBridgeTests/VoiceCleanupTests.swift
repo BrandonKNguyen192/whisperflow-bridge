@@ -42,26 +42,72 @@ final class VoiceCleanupTests: XCTestCase {
     }
 
     @MainActor
-    func testNetworkReceiverGetsOnlyCleanedTextAndEnterOnce() async throws {
+    func testCleanUpOnlyEditsUntilSeparateSend() async throws {
         let server = try MockReceiver()
         defer { server.stop() }
         let profile = Profile(name: "Test", host: "127.0.0.1", port: server.port)
         let draft = Draft(cleaner: VoiceCleanup { _ in "Call Maya at 3:30." })
         draft.text = "um call Maya at 3:30"
         draft.enterAfter = true
-        await draft.send(to: profile, mode: "type", voiceCleanup: true)
+        XCTAssertEqual(draft.text, "um call Maya at 3:30")
+        XCTAssertFalse(draft.canRestore)
+        await draft.cleanUp()
+        XCTAssertEqual(draft.text, "Call Maya at 3:30.")
+        XCTAssertTrue(draft.canRestore)
+        XCTAssertNil(draft.result)
+        XCTAssertEqual(server.requestCount, 0)
+
+        await draft.send(to: profile, mode: "type")
         XCTAssertEqual(server.requestCount, 1)
         let raw = try XCTUnwrap(server.lastRequest.components(separatedBy: "\r\n\r\n").last)
         let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
         XCTAssertEqual(body["text"] as? String, "Call Maya at 3:30.")
         XCTAssertEqual(body["enter_after"] as? Bool, true)
         XCTAssertEqual(draft.text, "")
+        XCTAssertFalse(draft.canRestore)
         XCTAssertEqual(draft.result?.ok, true)
         XCTAssertEqual(draft.phase, .idle)
     }
 
     @MainActor
-    func testBluetoothFailureKeepsOriginalForRetry() async {
+    func testRestorePreservesWhitespaceAndCopyUsesVisibleVersion() async {
+        let profile = Profile(name: "Test", host: "localhost")
+        let source = "  um hello  "
+        var delivered: [String] = []
+        let draft = Draft(text: source, cleaner: VoiceCleanup { _ in "Hello." }) { _, text, _, _ in
+            delivered.append(text)
+            return .init(ok: true, message: "OK")
+        }
+        await draft.cleanUp()
+        await draft.send(to: profile, mode: "clipboard")
+        XCTAssertEqual(draft.text, "Hello.")
+        XCTAssertTrue(draft.canRestore)
+        draft.restoreOriginal()
+        XCTAssertEqual(draft.text, source)
+        XCTAssertFalse(draft.canRestore)
+        XCTAssertEqual(delivered, ["Hello."])
+        await draft.send(to: profile, mode: "type")
+        XCTAssertEqual(delivered, ["Hello.", source])
+    }
+
+    @MainActor
+    func testManualEditsAfterCleanupAreSentExactlyAsReviewed() async {
+        let profile = Profile(name: "Test", host: "localhost")
+        var delivered: [String] = []
+        let draft = Draft(text: "um hello", cleaner: VoiceCleanup { _ in "Hello." }) { _, text, _, _ in
+            delivered.append(text)
+            return .init(ok: true, message: "OK")
+        }
+        await draft.cleanUp()
+        draft.text = "Hello, world!"
+        XCTAssertFalse(draft.canRestore)
+        draft.restoreOriginal()
+        await draft.send(to: profile, mode: "type")
+        XCTAssertEqual(delivered, ["Hello, world!"])
+    }
+
+    @MainActor
+    func testBluetoothFailureKeepsReviewedDraftAndUndo() async {
         let profile = Profile(name: "Test", token: "fixture", transport: .bluetooth)
         let draft = Draft(cleaner: VoiceCleanup { _ in "Open the notes." }) { route, text, mode, enter in
             XCTAssertEqual(route, profile)
@@ -71,14 +117,17 @@ final class VoiceCleanupTests: XCTestCase {
             return .init(ok: false, message: "No reply")
         }
         draft.text = "um open the notes"
-        await draft.send(to: profile, mode: "type", voiceCleanup: true)
-        XCTAssertEqual(draft.text, "um open the notes")
+        await draft.cleanUp()
+        await draft.send(to: profile, mode: "type")
+        XCTAssertEqual(draft.text, "Open the notes.")
         XCTAssertEqual(draft.result?.ok, false)
-        XCTAssertFalse(draft.sending)
+        XCTAssertFalse(draft.busy)
+        draft.restoreOriginal()
+        XCTAssertEqual(draft.text, "um open the notes")
     }
 
     @MainActor
-    func testVerbatimClipboardAndKeysSkipModel() async {
+    func testEditingSendClipboardAndKeysNeverStartCleanup() async {
         let profile = Profile(name: "Test", host: "localhost")
         let source = "  um keep this Text!  "
         var delivered: [String] = []
@@ -88,31 +137,35 @@ final class VoiceCleanupTests: XCTestCase {
             delivered.append(mode)
             return .init(ok: true, message: "OK")
         }
+        draft.text = "  "
+        await draft.cleanUp()
         draft.text = source
         draft.enterAfter = true
         let actions = ["clipboard", "tab", "enter", "backspace", "type"]
         for action in actions {
-            await draft.send(to: profile, mode: action, voiceCleanup: action != "type")
+            await draft.send(to: profile, mode: action)
             XCTAssertEqual(draft.text, action == "type" ? "" : source)
         }
         XCTAssertEqual(delivered, actions)
     }
 
     @MainActor
-    func testUnsafeOrFailedCleanupDeliversOriginalOnce() async {
-        let profile = Profile(name: "Test", host: "localhost")
+    func testUnsafeFailedAndUnchangedEditsKeepOriginalWithoutSending() async {
         let cases = [VoiceCleanup { _ in throw URLError(.cannotLoadFromNetwork) },
-                     VoiceCleanup { _ in "Yes, I will do that." }, VoiceCleanup { _ in "  " }]
+                     VoiceCleanup { _ in "Yes, I will do that." }, VoiceCleanup { _ in "  " },
+                     VoiceCleanup { $0 }]
         for cleaner in cases {
-            var sent = [String]()
-            let draft = Draft(cleaner: cleaner) { _, text, _, _ in
-                sent.append(text)
-                return .init(ok: true, message: "OK")
+            let draft = Draft(text: "um don't cancel", cleaner: cleaner) { _, _, _, _ in
+                XCTFail("Cleanup must not deliver")
+                return .init(ok: false, message: "Unexpected")
             }
-            draft.text = " um don't cancel "
-            await draft.send(to: profile, mode: "type", voiceCleanup: true)
-            XCTAssertEqual(sent, [" um don't cancel "])
-            XCTAssertEqual(draft.result?.message.contains("Verbatim"), true)
+            await draft.cleanUp()
+            XCTAssertEqual(draft.text, "um don't cancel")
+            XCTAssertFalse(draft.canRestore)
+            XCTAssertNotNil(draft.cleanupNote)
+            XCTAssertNil(draft.result)
+            draft.text = "next message"
+            XCTAssertNil(draft.cleanupNote)
         }
     }
 
@@ -120,41 +173,77 @@ final class VoiceCleanupTests: XCTestCase {
     func testNewTypingAndDoubleTapDuringCleanup() async {
         let profile = Profile(name: "Test", host: "localhost")
         let gate = GenerationGate()
-        var deliveries = 0
-        let draft = Draft(cleaner: VoiceCleanup { _ in await gate.wait(); return "Call Maya." }) { _, text, _, enter in
-            deliveries += 1
-            XCTAssertEqual(text, "Call Maya.")
-            XCTAssertTrue(enter)
-            return .init(ok: true, message: "OK")
+        let draft = Draft(cleaner: VoiceCleanup { _ in await gate.wait(); return "Call Maya." }) { _, _, _, _ in
+            XCTFail("Send must wait for a separate tap after review")
+            return .init(ok: false, message: "Unexpected")
         }
         draft.text = "um call Maya"
-        draft.enterAfter = true
-        let send = Task { await draft.send(to: profile, mode: "type", voiceCleanup: true) }
+        let job = Task { await draft.cleanUp() }
         await gate.started()
         XCTAssertEqual(draft.phase, .cleaning)
+        XCTAssertEqual(draft.text, "um call Maya")
+        await draft.cleanUp()
+        await draft.send(to: profile, mode: "type")
         draft.text = "next message"
-        draft.enterAfter = false
-        await draft.send(to: profile, mode: "type", voiceCleanup: false)
         await gate.release()
-        await send.value
+        await job.value
+        XCTAssertEqual(draft.text, "next message")
+        XCTAssertFalse(draft.canRestore)
+        XCTAssertFalse(draft.busy)
+    }
+
+    @MainActor
+    func testLateCleanupCannotReplaceRetypedIdenticalText() async {
+        let gate = GenerationGate()
+        let draft = Draft(text: "um hello", cleaner: VoiceCleanup { _ in await gate.wait(); return "Hello." })
+        let job = Task { await draft.cleanUp() }
+        await gate.started()
+        draft.text = ""
+        draft.text = "um hello"
+        await gate.release()
+        await job.value
+        XCTAssertEqual(draft.text, "um hello")
+        XCTAssertFalse(draft.canRestore)
+    }
+
+    @MainActor
+    func testNewTypingAndDuplicateSendDuringDelivery() async {
+        let gate = GenerationGate()
+        let profile = Profile(name: "Test", host: "localhost")
+        var deliveries = 0
+        let draft = Draft(text: "first", cleaner: VoiceCleanup { _ in XCTFail("Busy"); return "" }) { _, text, _, _ in
+            deliveries += 1
+            XCTAssertEqual(text, "first")
+            await gate.wait()
+            return .init(ok: true, message: "OK")
+        }
+        let job = Task { await draft.send(to: profile, mode: "type") }
+        await gate.started()
+        XCTAssertEqual(draft.phase, .delivering)
+        draft.text = "next message"
+        await draft.cleanUp()
+        await draft.send(to: profile, mode: "type")
+        await gate.release()
+        await job.value
         XCTAssertEqual(draft.text, "next message")
         XCTAssertEqual(deliveries, 1)
     }
 
     @MainActor
-    func testCancellationNeverSends() async {
+    func testCancellationNeverReplacesDraftOrSends() async {
         let gate = GenerationGate()
         let draft = Draft(cleaner: VoiceCleanup { _ in await gate.wait(); return "Hello." }) { _, _, _, _ in
-            XCTFail("Cancelled send reached delivery")
+            XCTFail("Cancelled cleanup reached delivery")
             return .init(ok: false, message: "Unexpected")
         }
         draft.text = "um hello"
-        let job = Task { await draft.send(to: Profile(name: "Test", host: "localhost"), mode: "type", voiceCleanup: true) }
+        let job = Task { await draft.cleanUp() }
         await gate.started()
         job.cancel()
         await gate.release()
         await job.value
-        XCTAssertFalse(draft.sending)
+        XCTAssertFalse(draft.busy)
+        XCTAssertFalse(draft.canRestore)
         XCTAssertEqual(draft.text, "um hello")
     }
 }
