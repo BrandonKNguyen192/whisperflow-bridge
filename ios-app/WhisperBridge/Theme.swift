@@ -15,6 +15,16 @@ extension Color {
         )
     }
 
+    var readableInk: Color {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard UIColor(self).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return .primary }
+        func linear(_ value: CGFloat) -> CGFloat {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        return luminance > 0.179 ? .black : .white
+    }
+
     var hexString: String {
         guard let components = UIColor(self).cgColor.components, components.count >= 3 else {
             return ThemeStore.defaultAccent
@@ -135,61 +145,29 @@ enum Motion {
     static let settle = Animation.spring(duration: 0.5, bounce: 0.12)
 }
 
-// MARK: - Liquid Glass
+private struct BridgeSurface: ViewModifier {
+    @EnvironmentObject var theme: ThemeStore
+    @Environment(\.colorSchemeContrast) var contrast
 
-extension View {
-    /// Layered translucent material with Liquid Glass treatment on top.
-    func glassCard(cornerRadius: CGFloat = 24) -> some View {
-        self
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-    }
-
-    /// Interactive glass pill — buttons, chips, toggles.
-    func glassPill<S: Shape>(in shape: S, tint: Color? = nil) -> some View {
-        self.glassEffect(
-            (tint.map { Glass.regular.tint($0) } ?? .regular).interactive(),
-            in: shape
-        )
+    func body(content: Content) -> some View {
+        let palette = AppPalette.palette(for: theme.mode)
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        content.background(palette.card, in: shape)
+            .overlay(shape.stroke(contrast == .increased ? palette.textSecondary : palette.border, lineWidth: 0.75))
     }
 }
 
-// MARK: - Ambient background
+extension View {
+    func bridgeSurface() -> some View { modifier(BridgeSurface()) }
+}
 
-/// Slow-drifting color blobs that sit under the glass surfaces so the Liquid
-/// Glass has something alive to refract. Accent-tinted and theme aware.
 struct AmbientBackground: View {
     let palette: AppPalette
     let accent: Color
-
-    @State private var drift = false
-
+    @Environment(\.accessibilityReduceTransparency) private var solid
     var body: some View {
-        ZStack {
-            palette.background.ignoresSafeArea()
-            blob(accent.opacity(0.35), size: 340,
-                 offset: drift ? CGSize(width: 40, height: 30) : CGSize(width: -30, height: -40),
-                 anchor: .topLeading)
-            blob(Color(hex: "#4C8DFF").opacity(0.28), size: 300,
-                 offset: drift ? CGSize(width: -50, height: 20) : CGSize(width: 40, height: -20),
-                 anchor: .bottomTrailing)
-            blob(Color(hex: "#F2C14E").opacity(0.22), size: 260,
-                 offset: drift ? CGSize(width: 20, height: -30) : CGSize(width: -40, height: 40),
-                 anchor: .bottomLeading)
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 9).repeatForever(autoreverses: true)) {
-                drift = true
-            }
-        }
-    }
-
-    private func blob(_ color: Color, size: CGFloat, offset: CGSize, anchor: Alignment) -> some View {
-        Circle()
-            .fill(color)
-            .frame(width: size, height: size)
-            .blur(radius: 90)
-            .offset(offset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: anchor)
+        LinearGradient(colors: [solid ? palette.background : palette.surface, palette.background],
+                       startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea()
     }
 }

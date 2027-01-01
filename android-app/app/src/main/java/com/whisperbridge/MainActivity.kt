@@ -1,6 +1,10 @@
 package com.whisperbridge
 
-import android.app.AlertDialog
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.widget.doAfterTextChanged
+import androidx.core.view.isVisible
+import androidx.lifecycle.ViewModelProvider
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -43,6 +47,11 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private val scanReq = 1001
+    private val delivery by lazy { ViewModelProvider(this)[DeliveryModel::class.java] }
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        delivery.select(ProfileManager.getActive(this), retry = true)
+    }
+    private var currentProfile: ProfileManager.Profile? = null
 
     private var dragActive = false
     private var dragButtonDown = false
@@ -83,15 +92,38 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         ProfileManager.migrateIfNeeded(this)
-        refreshProfileChips()
+        binding.scanFirst.setOnClickListener { launchScan() }
+        binding.enterDetails.setOnClickListener { showSettingsDialog() }
+        binding.destination.setOnClickListener { chooseComputer() }
+        binding.routeDetail.setOnClickListener { connectBluetooth() }
+        binding.btnTab.setOnClickListener { sendText("tab") }
+        binding.btnBackspace.setOnClickListener { sendText("backspace") }
+        binding.etText.doAfterTextChanged { updateActions() }
+        delivery.link.observe(this) { drawRoute() }
+        delivery.busy.observe(this) { updateActions() }
+        delivery.outcome.observe(this) { outcome ->
+            if (outcome == null) return@observe
+            val result = outcome.result
+            if (result.ok && outcome.mode == "type" && binding.etText.text.toString() == outcome.payload) {
+                binding.etText.text.clear()
+            }
+            binding.deliveryResult.apply {
+                text = if (result.ok && outcome.mode in setOf("enter", "backspace", "tab"))
+                    "Pressed " + outcome.mode.replaceFirstChar { it.uppercase() }
+                else result.message
+                setTextColor(ThemeManager.color(context, if (result.ok) R.color.text_primary else R.color.status_err))
+                isVisible = true
+            }
+            if (result.ok) vibrateLight()
+            delivery.consume()
+        }
         updateStatusView()
         applyAccentToView(binding.root)
         ThemeManager.applyEarthPalette(binding.root)
-        ThemeManager.setupAmbient(binding.ambientLayer)
 
        binding.btnSettings.setOnClickListener { showSettingsDialog() }
        binding.btnSend.setOnClickListener { sendText("type") }
-       binding.btnEnter.setOnClickListener { sendEnter() }
+       binding.btnEnter.setOnClickListener { sendText("enter") }
        binding.btnClipboard.setOnClickListener { sendText("clipboard") }
        binding.btnMouseLeft.setOnClickListener { sendMouseButton("click", "left", "Left click") }
        binding.btnMouseRight.setOnClickListener { sendMouseButton("click", "right", "Right click") }
@@ -127,18 +159,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.etText.setOnEditorActionListener { _, _, _ ->
-            sendText("type")
-            true
+        binding.etText.setOnEditorActionListener { _, action, _ ->
+            val send = action == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            if (send) sendText("type")
+            send
         }
-
-        handlePairIntent(intent)
+        if (savedInstanceState == null) handlePairIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
-        applyAccentToView(binding.root)
-        ThemeManager.applyEarthPalette(binding.root)
+        updateStatusView()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) delivery.stop()
+        super.onStop()
     }
 
     override fun onPause() {
@@ -163,8 +199,8 @@ class MainActivity : AppCompatActivity() {
             if (view.backgroundTintList?.defaultColor == defaultAccent) {
                 // Filled primary action (Type, Save) — recolor the fill.
                 view.backgroundTintList = ColorStateList.valueOf(accent)
-                view.iconTint = ColorStateList.valueOf(Color.WHITE)
-                view.setTextColor(Color.WHITE)
+                view.iconTint = ColorStateList.valueOf(ThemeManager.onAccent(accent))
+                view.setTextColor(ThemeManager.onAccent(accent))
             } else {
                 // Tonal/neutral button — retint any accent-colored label or icon.
                 if (view.currentTextColor == defaultAccent) view.setTextColor(accent)
@@ -181,93 +217,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ── Profile chips ────────────────────────────────────────────
-
-    private fun refreshProfileChips(animateEntrance: Boolean = true) {
-        val row = binding.profileChipRow
-        row.removeAllViews()
+    private fun chooseComputer() {
         val profiles = ProfileManager.getAll(this)
-        val activeIdx = ProfileManager.getActiveIndex(this)
-        val accent = ThemeManager.getAccentColor(this)
-        val accentSoft = ThemeManager.getAccentSoft(this)
-
-        profiles.forEachIndexed { i, p ->
-            val chip = MaterialButton(this).apply {
-                text = p.name
-                textSize = 14f
-                isAllCaps = false
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                textAlignment = View.TEXT_ALIGNMENT_CENTER
-                minWidth = 0
-                insetTop = 0
-                insetBottom = 0
-                setPadding(20.dp(), 0, 20.dp(), 0)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    44.dp()
-                ).apply {
-                    marginEnd = 8.dp()
-                }
-                cornerRadius = 9999
-                // Tonal pill — no outline. Selection reads through fill + label color.
-                if (i == activeIdx) {
-                    backgroundTintList = ColorStateList.valueOf(accentSoft)
-                    setTextColor(accent)
-                } else {
-                    backgroundTintList = ColorStateList.valueOf(
-                        ThemeManager.color(this@MainActivity, R.color.chip_bg)
-                    )
-                    setTextColor(ThemeManager.color(this@MainActivity, R.color.text_secondary))
-                }
-                setOnClickListener { selectProfile(i) }
-                setOnLongClickListener {
-                    confirmDeleteProfile(i)
-                    true
+        val labels = profiles.map { if (it.bluetooth) it.label else it.label + "  " + it.host }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Send to")
+            .setSingleChoiceItems(
+                (labels + listOf("Scan QR", "Add computer manually")).toTypedArray(),
+                ProfileManager.getActiveIndex(this)
+            ) { dialog, index ->
+                dialog.dismiss()
+                when (index) {
+                    profiles.size -> launchScan()
+                    profiles.size + 1 -> promptAddProfile()
+                    else -> {
+                        ProfileManager.setActiveIndex(this, index)
+                        updateStatusView()
+                        if (profiles[index].bluetooth && !BluetoothLink.allowed(this)) connectBluetooth()
+                    }
                 }
             }
-            MotionKit.installSpringPress(chip)
-            row.addView(chip)
-            if (animateEntrance) MotionKit.revealRise(chip, startDelay = 40L + i * 40L)
-        }
-
-        val addChip = MaterialButton(this).apply {
-            contentDescription = "Add computer"
-            gravity = Gravity.CENTER
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-            minWidth = 0
-            insetTop = 0
-            insetBottom = 0
-            setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(
-                44.dp(),
-                44.dp()
-            )
-            cornerRadius = 9999
-            backgroundTintList = ColorStateList.valueOf(
-                ThemeManager.color(this@MainActivity, R.color.chip_bg)
-            )
-            icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_add)
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-            iconSize = 20.dp()
-            iconPadding = 0
-            iconTint = ColorStateList.valueOf(accent)
-            setOnClickListener { promptAddProfile() }
-        }
-        MotionKit.installSpringPress(addChip)
-        row.addView(addChip)
-        if (animateEntrance) MotionKit.revealRise(addChip, startDelay = 40L + profiles.size * 40L)
+            .setNeutralButton("Cancel", null)
+            .apply {
+                if (profiles.size > 1) setNegativeButton("Remove current") { _, _ ->
+                    confirmDeleteProfile(ProfileManager.getActiveIndex(this@MainActivity))
+                }
+            }
+            .show()
     }
-
-   private fun selectProfile(index: Int) {
-       ProfileManager.setActiveIndex(this, index)
-       refreshProfileChips(animateEntrance = false)
-       updateStatusView()
-       vibrate()
-        // Spring-pop the freshly active chip so the swap reads as a move.
-        val active = binding.profileChipRow.getChildAt(index) ?: return
-        MotionKit.pop(active, bouncy = true)
-   }
 
     private fun promptAddProfile() {
         val input = EditText(this).apply {
@@ -275,18 +252,17 @@ class MainActivity : AppCompatActivity() {
             setPadding(32, 32, 32, 32)
             textSize = 16f
         }
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("New Profile")
             .setView(input)
             .setPositiveButton("Create") { _, _ ->
                 val name = input.text.toString().trim().ifEmpty { "MacBook Pro" }
                 ProfileManager.add(this, ProfileManager.Profile(name, "", 9877, ""))
-                refreshProfileChips()
                 updateStatusView()
+                showSettingsDialog()
             }
             .setNegativeButton("Cancel", null)
             .create()
-            .apply { applyDialogFrost(this) }
             .show()
     }
 
@@ -298,17 +274,15 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val name = profiles[index].name
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("Delete \"$name\"?")
             .setMessage("This profile will be removed.")
             .setPositiveButton("Delete") { _, _ ->
                 ProfileManager.remove(this, index)
-                refreshProfileChips()
                 updateStatusView()
             }
             .setNegativeButton("Cancel", null)
             .create()
-            .apply { applyDialogFrost(this) }
             .show()
     }
 
@@ -343,6 +317,12 @@ class MainActivity : AppCompatActivity() {
         val tvAirSensValue = root.findViewById<TextView>(R.id.tvAirSensValue)
         val cbAirInvert = root.findViewById<CheckBox>(R.id.cbAirInvert)
 
+        val bluetooth = profile?.bluetooth == true
+        etHost.isVisible = !bluetooth
+        (etPort.parent as View).isVisible = !bluetooth
+        btnSaveConnection.isVisible = !bluetooth
+        root.findViewById<View>(R.id.bluetoothHint).isVisible = bluetooth
+
         // Prefill current values
         etHost.setText(profile?.host ?: "")
         etPort.setText((profile?.port ?: 9877).toString())
@@ -364,20 +344,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun saveConnection(): Boolean {
+            if (bluetooth) return true
             val host = etHost.text.toString().trim()
-            val port = etPort.text.toString().trim().toIntOrNull() ?: 9877
+            val port = etPort.text.toString().trim().toIntOrNull() ?: 0
             val token = etToken.text.toString().trim()
             val activeIdx = ProfileManager.getActiveIndex(this)
             val profiles = ProfileManager.getAll(this)
-            if (activeIdx !in profiles.indices) {
-                showConnStatus("Add a computer profile first", ok = false)
+            if (host.isBlank() || port !in 1..65535 || token.isEmpty()) {
+                showConnStatus("Enter a host, port and token, or scan a QR code.", false)
                 return false
             }
-            ProfileManager.update(
-                this, activeIdx,
-                profiles[activeIdx].copy(host = host, port = port, token = token)
-            )
-            refreshProfileChips(animateEntrance = false)
+            if (activeIdx !in profiles.indices) {
+                ProfileManager.pair(this, Pairing.Parsed(host, port, token))
+            } else {
+                ProfileManager.update(this, activeIdx, profiles[activeIdx].copy(host = host, port = port, token = token))
+            }
             updateStatusView()
             return true
         }
@@ -421,7 +402,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(18.dp(), 0, 18.dp(), 0)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                    42.dp()
+                    48.dp()
                 ).apply { marginEnd = 8.dp() }
                 cornerRadius = 9999
                 setOnClickListener {
@@ -507,18 +488,18 @@ class MainActivity : AppCompatActivity() {
             btnTest.isEnabled = false
             btnTest.text = "Testing…"
             val host = etHost.text.toString().trim()
-            val port = etPort.text.toString().trim().toIntOrNull() ?: 9877
+            val port = etPort.text.toString().trim().toIntOrNull() ?: 0
             val token = etToken.text.toString().trim()
 
             lifecycleScope.launch {
-                val result = if (token.isNotEmpty()) {
-                    BridgeClient.probe(host, port, token)
-                } else {
-                    BridgeClient.healthCheck(host, port)
+                val result = when {
+                    bluetooth -> delivery.probe()
+                    token.isBlank() -> BridgeClient.Result(false, "Scan the receiver code first.")
+                    else -> BridgeClient.probe(host, port, token)
                 }
                 btnTest.isEnabled = true
                 btnTest.text = "Test"
-                showConnStatus(if (result.ok) "✓ Connected" else "✗ ${result.message}", result.ok)
+                showConnStatus(result.message, result.ok)
                 if (result.ok) vibrate()
             }
         }
@@ -538,13 +519,8 @@ class MainActivity : AppCompatActivity() {
             if (parsed == null) {
                 showConnStatus("Clipboard doesn't contain a pairing link", ok = false)
             } else {
-                etHost.setText(parsed.host)
-                etPort.setText(parsed.port.toString())
-                etToken.setText(parsed.token)
-                if (saveConnection()) {
-                    showConnStatus("✓ Paired with ${parsed.host}", ok = true)
-                    vibrate()
-                }
+                sheet.dismiss()
+                acceptPairing(parsed)
             }
         }
 
@@ -552,7 +528,7 @@ class MainActivity : AppCompatActivity() {
         root.findViewById<ImageButton>(R.id.btnCloseSettings).setOnClickListener { sheet.dismiss() }
 
         root.findViewById<MaterialButton>(R.id.btnSaveAll).setOnClickListener {
-            saveConnection()
+            if ((etHost.text.isNotBlank() || etToken.text.isNotBlank()) && !saveConnection()) return@setOnClickListener
 
             val needsRecreate = selectedThemeMode != currentMode || selectedAccentHex != currentAccentHex
             ThemeManager.setThemeMode(this, selectedThemeMode)
@@ -563,7 +539,6 @@ class MainActivity : AppCompatActivity() {
             MousePrefs.setAirSens(this, airSensSlider.value.toInt())
             MousePrefs.setAirInvert(this, cbAirInvert.isChecked)
 
-            refreshProfileChips(animateEntrance = false)
             updateStatusView()
             vibrate()
             sheet.dismiss()
@@ -578,28 +553,13 @@ class MainActivity : AppCompatActivity() {
         if (ThemeManager.hasCustomPalette(this)) {
             ThemeManager.applyEarthPalette(root)
         }
-        ThemeManager.setupAmbient(root.findViewById(R.id.ambientLayer))
 
         sheet.setOnShowListener {
             val bottomSheet = sheet.findViewById<FrameLayout>(
                 com.google.android.material.R.id.design_bottom_sheet
             )
             bottomSheet?.let {
-                // Frosted sheet over a real blurred backdrop on Android 12+;
-                // older devices fall back to a heavier dim.
-                it.setBackgroundColor(
-                    when {
-                        ThemeManager.isGenie(this) -> Color.argb(210, 13, 28, 64)
-                        ThemeManager.isEarth(this) -> Color.argb(200, 251, 248, 241)
-                        else -> ContextCompat.getColor(this, R.color.glass_card)
-                    }
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    sheet.window?.setBackgroundBlurRadius(30)
-                    sheet.window?.setDimAmount(0.22f)
-                } else {
-                    sheet.window?.setDimAmount(0.45f)
-                }
+                it.setBackgroundColor(ThemeManager.color(this, R.color.card_bg))
                 val behavior = BottomSheetBehavior.from(it)
                 behavior.skipCollapsed = true
                 behavior.state = BottomSheetBehavior.STATE_EXPANDED
@@ -670,19 +630,18 @@ class MainActivity : AppCompatActivity() {
         }
         refreshPreview()
 
-        val dialog = AlertDialog.Builder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("Custom accent")
             .setView(content)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Use", null)
             .create()
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
                 onChosen(String.format("#%06X", 0xFFFFFF and selectedColor()))
                 dialog.dismiss()
             }
         }
-        applyDialogFrost(dialog)
         dialog.show()
     }
 
@@ -700,76 +659,87 @@ class MainActivity : AppCompatActivity() {
 
     private fun activeToken(): String = ProfileManager.getActive(this)?.token ?: ""
 
-   private fun updateStatusView() {
-       val profile = ProfileManager.getActive(this)
-       val configured = profile != null && profile.host.isNotEmpty()
-       binding.statusText.text = if (configured)
-           "${profile!!.name} · ${profile.host}"
-       else
-           "Not connected"
-       binding.btnSend.text = "Type"
-       binding.btnSend.contentDescription = if (configured) "Type on ${profile!!.name}" else "Type"
-       val color = if (configured) R.color.status_ok else R.color.status_idle
-       binding.statusDot.setColorFilter(ThemeManager.color(this, color))
-        // M3 motion: idle status gently breathes so the user knows the app is
-        // alive but waiting; connected sits solid.
-        MotionKit.setBreathing(binding.statusDot, on = !configured)
-   }
+    private fun updateStatusView() {
+        val profile = ProfileManager.getActive(this)
+        if (profile != currentProfile) binding.deliveryResult.isVisible = false
+        currentProfile = profile
+        val configured = profile?.configured == true
+        val pad = configured && profile?.bluetooth != true
+        binding.setupCard.isVisible = !configured
+        binding.destination.isVisible = profile != null
+        binding.actions.isVisible = configured
+        binding.mouseCard.isVisible = pad
+        binding.statusText.text = if (configured) profile?.label else "No computer paired"
+        binding.destination.text = profile?.label
+        binding.routeDetail.isVisible = profile != null
+        binding.routeDetail.isClickable = profile?.bluetooth == true
+        binding.routeDetail.isFocusable = profile?.bluetooth == true
+        if (!pad && trackpadPinned) toggleTrackpadPin()
+        delivery.select(profile)
+        drawRoute()
+        adaptLayout(pad)
+        updateActions()
+    }
 
-    // ── Send actions ─────────────────────────────────────────────
-
-    private fun sendText(mode: String) {
-        val (host, port) = activeHostPort() ?: return
-        val text = binding.etText.text.toString()
-        if (text.isBlank()) {
-            Toast.makeText(this, "Nothing to send", Toast.LENGTH_SHORT).show()
-            return
+    private fun drawRoute() {
+        val profile = currentProfile ?: return
+        binding.routeDetail.text = when {
+            profile.bluetooth -> delivery.link.value.orEmpty() + "  ·  Text and keys"
+            !profile.configured -> "Scan a code or enter connection details"
+            else -> profile.host + ":" + profile.port
         }
+    }
 
-        binding.btnSend.isEnabled = false
-        binding.btnClipboard.isEnabled = false
-
-        lifecycleScope.launch {
-            val result = BridgeClient.sendText(
-                host, port, text, mode, "android-main", activeToken(),
-                enterAfter = binding.cbEnterAfter.isChecked
+    private fun adaptLayout(pad: Boolean) {
+        val config = resources.configuration
+        val split = pad && config.screenWidthDp >= 720 && config.fontScale <= 1.3f
+        binding.workspace.orientation = if (split) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        listOf(binding.composerPane, binding.mouseCard).forEach { pane ->
+            val params = LinearLayout.LayoutParams(
+                if (split) 0 else ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                if (split) 1f else 0f
             )
-            binding.btnSend.isEnabled = true
-            binding.btnClipboard.isEnabled = true
-
-            if (result.ok) {
-                vibrate()
-                binding.etText.text?.clear()
-                val button = if (mode == "clipboard") binding.btnClipboard else binding.btnSend
-                MotionKit.successPulse(button)
-                MotionKit.swapText(button, "✓ Sent")
-                button.postDelayed({ MotionKit.swapText(button, if (mode == "clipboard") "Copy" else "Type") }, 1400L)
-                val target = ProfileManager.getActive(this@MainActivity)?.name ?: "computer"
-                val label = if (mode == "clipboard") "Copied to $target clipboard" else "Typed on $target"
-                Toast.makeText(this@MainActivity, label, Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this@MainActivity, "Failed: ${result.message}", Toast.LENGTH_SHORT).show()
+            if (pane == binding.mouseCard) {
+                if (split) params.marginStart = 16.dp() else params.topMargin = 16.dp()
+            }
+            pane.layoutParams = params
+        }
+        val stack = config.screenWidthDp < 340 || config.fontScale > 1.25f
+        if (stack) {
+            for (row in listOf(binding.keyRow, binding.sendRow)) {
+                row.orientation = LinearLayout.VERTICAL
+                for (i in 0 until row.childCount) {
+                    row.getChildAt(i).layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = 4.dp() }
+                }
             }
         }
     }
 
-    private fun sendEnter() {
-        val (host, port) = activeHostPort() ?: return
+    private fun connectBluetooth() {
+        if (currentProfile?.bluetooth != true) return
+        if (!BluetoothLink.allowed(this)) permission.launch(BluetoothLink.permissions)
+        else delivery.select(currentProfile, retry = true)
+    }
 
-        binding.btnEnter.isEnabled = false
-        lifecycleScope.launch {
-            val result = BridgeClient.sendText(
-                host, port, "", "enter", "android-main", activeToken(),
-                enterAfter = false
-            )
-            binding.btnEnter.isEnabled = true
-            if (result.ok) {
-                vibrate()
-                Toast.makeText(this@MainActivity, "Return key sent", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this@MainActivity, "Failed: ${result.message}", Toast.LENGTH_SHORT).show()
-            }
+    private fun updateActions() {
+        val busy = delivery.busy.value == true
+        val canSend = !busy && binding.etText.text.isNotBlank() && currentProfile?.configured == true
+        binding.btnSend.text = if (busy) "Sending…" else "Send"
+        for (button in listOf(binding.btnSend, binding.btnClipboard)) {
+            button.isEnabled = canSend
+            button.alpha = if (canSend) 1f else 0.55f
         }
+        for (view in listOf(binding.btnEnter, binding.btnTab, binding.btnBackspace, binding.btnSettings,
+            binding.destination, binding.routeDetail, binding.cbEnterAfter)) view.isEnabled = !busy
+    }
+
+    private fun sendText(mode: String) {
+        val profile = currentProfile ?: return
+        if (profile.bluetooth && !BluetoothLink.allowed(this)) return connectBluetooth()
+        binding.deliveryResult.isVisible = false
+        delivery.send(profile, binding.etText.text.toString(), mode, binding.cbEnterAfter.isChecked, "android-main")
     }
 
     // ── Mouse / trackpad ────────────────────────────────────────
@@ -1200,10 +1170,17 @@ class MainActivity : AppCompatActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == scanReq && resultCode == RESULT_OK) {
-            refreshProfileChips()
             updateStatusView()
+            if (currentProfile?.bluetooth == true && !BluetoothLink.allowed(this)) connectBluetooth()
             vibrate()
         }
+    }
+
+    private fun acceptPairing(parsed: Pairing.Parsed) {
+        ProfileManager.pair(this, parsed)
+        updateStatusView()
+        if (parsed.bluetooth && !BluetoothLink.allowed(this)) connectBluetooth()
+        vibrate()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1218,37 +1195,16 @@ class MainActivity : AppCompatActivity() {
         val parsed = Pairing.parse(data.toString()) ?: return
 
         val targetName = Pairing.labelFor(parsed.host, parsed.name)
-        AlertDialog.Builder(this)
+        val route = if (parsed.bluetooth) "Bluetooth" else parsed.host + ":" + parsed.port
+        MaterialAlertDialogBuilder(this)
             .setTitle("Pair with $targetName?")
-            .setMessage(
-                parsed.host + ":" + parsed.port + "\n\n" +
-                "Everything you dictate will be sent to this address. " +
-                "Only continue if you opened this link yourself."
-            )
+            .setMessage("Send text to this computer over $route? Only pair with a computer you trust.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Pair") { _, _ ->
-                ProfileManager.add(
-                    this,
-                    ProfileManager.Profile(targetName, parsed.host, parsed.port, parsed.token)
-                )
-                refreshProfileChips()
-                updateStatusView()
-                vibrate()
-            }
-            .create()
-            .apply { applyDialogFrost(this) }
+            .setPositiveButton("Pair") { _, _ -> acceptPairing(parsed) }
             .show()
     }
 
     // ── Haptics ──────────────────────────────────────────────────
-
-    /** Frosted-glass backdrop blur for alert dialogs (Android 12+). */
-    private fun applyDialogFrost(dialog: android.app.AlertDialog) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            dialog.window?.setBackgroundBlurRadius(25)
-            dialog.window?.setDimAmount(0.35f)
-        }
-    }
 
     private fun vibrate() {
         try {

@@ -2,25 +2,64 @@ import Combine
 import Foundation
 import Security
 
+/// How a profile reaches its computer.
+public enum Transport: String, Codable, CaseIterable {
+    /// HTTP over Wi-Fi, LAN or Tailscale — text, trackpad and air mouse.
+    case network
+    /// Bluetooth LE to the Mac helper app — text only, works with no network.
+    case bluetooth
+}
+
 public struct Profile: Codable, Identifiable, Equatable {
     public var id: UUID
     public var name: String
     public var host: String
     public var port: Int
     public var token: String
+    public var transport: Transport
 
     public init(
         id: UUID = UUID(),
         name: String,
         host: String = "",
         port: Int = 9877,
-        token: String = ""
+        token: String = "",
+        transport: Transport = .network
     ) {
         self.id = id
         self.name = name
         self.host = host
         self.port = port
         self.token = token
+        self.transport = transport
+    }
+
+    /// A route is saved, not necessarily reachable.
+    public var isConfigured: Bool {
+        transport == .bluetooth ? !token.isEmpty : !host.isEmpty && (1...65535).contains(port)
+    }
+
+    public var route: String {
+        if transport == .bluetooth { return "Bluetooth" }
+        return Pairing.isTailscale(host) ? "Tailscale" : "Wi-Fi"
+    }
+
+    public var displayName: String {
+        let suffix = " · Bluetooth"
+        return transport == .bluetooth && name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
+    }
+
+    enum CodingKeys: String, CodingKey { case id, name, host, port, token, transport }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 9877
+        token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
+        // Profiles saved before Bluetooth existed decode as network profiles.
+        transport = try c.decodeIfPresent(Transport.self, forKey: .transport) ?? .network
     }
 }
 
@@ -53,7 +92,7 @@ public final class ProfileStore: ObservableObject {
         defaults.set(index, forKey: Keys.active)
     }
 
-    public func saveConnection(index: Int, host: String, port: Int, token: String) {
+    public func saveConnection(index: Int, host: String, port: Int, token: String, transport: Transport? = nil) {
         guard profiles.indices.contains(index) else { return }
         let existing = profiles[index]
         updateKeychainToken(token, for: existing.id)
@@ -62,7 +101,8 @@ public final class ProfileStore: ObservableObject {
             name: existing.name,
             host: host,
             port: port,
-            token: token
+            token: token,
+            transport: transport ?? existing.transport
         )
         persist()
     }
@@ -73,6 +113,50 @@ public final class ProfileStore: ObservableObject {
         profiles.append(profile)
         persist()
         setActive(profiles.count - 1)
+    }
+
+    /// Scanning a different route never replaces another computer or transport.
+    @discardableResult
+    public func applyPairing(_ link: Pairing.Parsed) -> Int {
+        if link.transport == .bluetooth { return applyBluetoothPairing(link) }
+        if let index = profiles.firstIndex(where: {
+            $0.transport == .network && $0.host == link.host && $0.port == link.port
+        }) ?? (active?.transport == .network && active?.host.isEmpty == true ? activeIndex : nil) {
+            saveConnection(index: index, host: link.host, port: link.port, token: link.token, transport: .network)
+            setActive(index)
+        } else {
+            add(name: Pairing.label(for: link.host, suggestedName: link.name), host: link.host,
+                port: link.port, token: link.token)
+        }
+        return activeIndex
+    }
+
+    /// Applies a Bluetooth pairing link: creates (or refreshes) a profile named
+    /// "<Mac> · Bluetooth" with Transport = Bluetooth and selects it.
+    /// Returns the profile's index.
+    @discardableResult
+    public func applyBluetoothPairing(_ parsed: Pairing.Parsed) -> Int {
+        let name = Self.bluetoothProfileName(for: parsed.name)
+        if let index = profiles.firstIndex(where: { $0.transport == .bluetooth && $0.name == name }) {
+            let existing = profiles[index]
+            saveConnection(index: index, host: existing.host, port: parsed.port,
+                           token: parsed.token, transport: .bluetooth)
+            setActive(index)
+            return index
+        }
+        let profile = Profile(name: name, port: parsed.port, token: parsed.token, transport: .bluetooth)
+        updateKeychainToken(parsed.token, for: profile.id)
+        profiles.append(profile)
+        persist()
+        setActive(profiles.count - 1)
+        return profiles.count - 1
+    }
+
+    public static func bluetoothProfileName(for macName: String) -> String {
+        let cleaned = macName
+            .filter { $0.isLetter || $0.isNumber || " -_.'’".contains($0) }
+            .trimmingCharacters(in: .whitespaces)
+        return "\(cleaned.isEmpty ? "Mac" : String(cleaned.prefix(24))) · Bluetooth"
     }
 
     public func remove(at index: Int) {

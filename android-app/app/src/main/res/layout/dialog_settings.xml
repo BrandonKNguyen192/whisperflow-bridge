@@ -8,10 +8,7 @@
     android:layout_height="match_parent">
 
     <!-- Frosted backdrop for the sheet (real blur comes from the window on API 31+) -->
-    <FrameLayout
-        android:id="@+id/ambientLayer"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+
 
 <androidx.core.widget.NestedScrollView
     android:layout_width="match_parent"
@@ -46,8 +43,8 @@
 
         <ImageButton
             android:id="@+id/btnCloseSettings"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Close settings"
             android:padding="10dp"
@@ -59,7 +56,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
-        app:cardBackgroundColor="@color/glass_card"
+        app:cardBackgroundColor="@color/card_bg"
         app:cardCornerRadius="28dp"
         app:cardElevation="0dp"
         app:strokeColor="@color/border"
@@ -80,6 +77,16 @@
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/bluetoothHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="Bluetooth sends text and keys. Scan a new code to change the pairing."
+                android:textSize="15sp"
+                android:textColor="@color/text_secondary"
+                android:visibility="gone" />
 
             <EditText
                 android:id="@+id/etHost"
@@ -125,7 +132,7 @@
                     android:layout_height="52dp"
                     android:layout_weight="2"
                     android:background="@drawable/bg_field_round"
-                    android:hint="Token (empty on home Wi-Fi)"
+                    android:hint="Receiver token"
                     android:importantForAutofill="no"
                     android:inputType="textPassword|textNoSuggestions"
                     android:paddingHorizontal="18dp"
@@ -193,7 +200,7 @@
                 android:id="@+id/btnPasteLink"
                 style="@style/WB.IconStartText"
                 android:layout_width="wrap_content"
-                android:layout_height="44dp"
+                android:layout_height="48dp"
                 android:layout_marginTop="4dp"
                 android:text="Paste pairing link"
                 android:textColor="@color/accent"
@@ -207,7 +214,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        app:cardBackgroundColor="@color/glass_card"
+        app:cardBackgroundColor="@color/card_bg"
         app:cardCornerRadius="28dp"
         app:cardElevation="0dp"
         app:strokeColor="@color/border"
@@ -294,7 +301,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        app:cardBackgroundColor="@color/glass_card"
+        app:cardBackgroundColor="@color/card_bg"
         app:cardCornerRadius="28dp"
         app:cardElevation="0dp"
         app:strokeColor="@color/border"

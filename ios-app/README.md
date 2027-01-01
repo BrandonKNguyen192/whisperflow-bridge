@@ -2,7 +2,7 @@
 
 Native SwiftUI companion for the Whisper Bridge desktop receiver, targeting
 iOS 26+ so it can use Liquid Glass materials. Speaks the exact same HTTP
-contract as the Android app, so existing receivers need no changes.
+contract as the Android app. For Bluetooth, use the [combined Mac app](../mac-bluetooth/README.md).
 
 ## Requirements
 
@@ -41,7 +41,7 @@ The receiver console's pairing link looks like:
 |---|---|
 | `WhisperBridgeCore/` | Shared framework: `BridgeClient` (HTTP), `Pairing` (QR/deep link parser), `ProfileStore` (Keychain tokens), `ThemeStore` |
 | `WhisperBridge/` | SwiftUI app: split view, compose, trackpad, settings, QR scan |
-| `WhisperBridgeTests/` | Unit tests for pairing parsing and HTTP behavior (URLProtocol stub) |
+| `WhisperBridgeTests/` | Unit tests for pairing parsing and Bluetooth interoperability and HTTP behavior over loopback |
 
 The `.xcodeproj` and `Info.plist` are generated from `project.yml` and are
 gitignored — edit `project.yml`, then rerun `xcodegen generate`.
@@ -50,12 +50,11 @@ gitignored — edit `project.yml`, then rerun `xcodegen generate`.
 
 - [x] Core protocol parity (send / control / health / probe, bearer auth)
 - [x] Pairing parser parity + QR scan + paste-link fallback
-- [x] Profiles with Keychain-backed tokens, sidebar + chips
-- [x] Compose: Type / Enter / Clipboard, enter-after
+- [x] Profiles with Keychain-backed tokens, sidebar and destination menu
+- [x] Compose: Send, Copy, Tab, Backspace, Enter and optional Enter after sending
 - [x] Trackpad: move, tap-click, hold-drag, scroll, right/double click
 - [x] Air mouse: hold-to-activate CoreMotion gyro steering + sensitivity controls
-- [x] Themes: Light / Earth / Dark OLED / System + accent picker
+- [x] Themes: Genie / Light / Earth / Dark OLED / System + accent picker
 - [ ] Share extension (voice input from any app / Wispr Flow)
 - [ ] In-app dictation (`SFSpeechRecognizer`)
-- [ ] Air mouse (`CoreMotion`)
 - [ ] TestFlight / App Store signing

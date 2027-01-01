@@ -5,26 +5,28 @@
     android:layout_height="match_parent"
     android:background="@color/bg">
 
-    <FrameLayout
-        android:id="@+id/ambientLayer"
+
+
+    <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:gravity="center"
         android:orientation="vertical"
-        android:padding="28dp">
+        android:padding="16dp">
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/shareCard"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        app:cardBackgroundColor="@color/glass_card"
+        app:cardBackgroundColor="@color/card_bg"
         app:cardCornerRadius="28dp"
         app:cardElevation="0dp"
-        app:strokeColor="@color/glass_border"
+        app:strokeColor="@color/border"
         app:strokeWidth="1dp">
 
         <LinearLayout
@@ -32,7 +34,7 @@
             android:layout_height="wrap_content"
             android:gravity="center_horizontal"
             android:orientation="vertical"
-            android:padding="28dp">
+            android:padding="16dp">
 
             <ImageView
                 android:layout_width="64dp"
@@ -55,7 +57,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:letterSpacing="0"
-                android:text="Received from share sheet"
+                android:id="@+id/shareDestination"
+                android:text="Choose a computer in Whisper Bridge"
                 android:textColor="@color/text_tertiary"
                 android:textSize="12sp" />
 
@@ -117,11 +120,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="Press Enter after typing"
+                android:text="Press Enter after sending"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp"
                 android:buttonTint="@color/accent"
-                android:minHeight="40dp" />
+                android:minHeight="48dp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -135,7 +138,7 @@
                     android:layout_width="0dp"
                     android:layout_height="48dp"
                     android:layout_weight="2"
-                    android:text="Type"
+                    android:text="Send"
                     android:textSize="14sp"
                     app:backgroundTint="@color/accent"
                     app:icon="@drawable/ic_send"
@@ -190,4 +193,5 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
 </FrameLayout>

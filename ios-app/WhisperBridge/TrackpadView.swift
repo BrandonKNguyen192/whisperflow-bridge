@@ -73,6 +73,8 @@ struct TrackpadView: View {
     @AppStorage("air_sens") private var airSens = 5
     @AppStorage("air_invert") private var airInvert = false
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var airMouse = AirMouseEngine()
 
     let onStatus: (String, Bool) -> Void
@@ -91,13 +93,13 @@ struct TrackpadView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("TRACKPAD")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(palette.textTertiary)
+                Text("Trackpad")
+                    .font(.headline)
+                    .foregroundStyle(palette.textSecondary)
                 Spacer()
-                Text("Drag to move · hold to drag · tap to click")
+                Text(tapToClick ? "Hold to drag · Tap to click" : "Slide to move · Hold to drag")
                     .font(.caption)
-                    .foregroundStyle(palette.textTertiary)
+                    .foregroundStyle(palette.textSecondary)
             }
 
             RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -123,11 +125,11 @@ struct TrackpadView: View {
                 )
                 .frame(height: 220)
                 .contentShape(Rectangle())
-                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(palette.input, in: .rect(cornerRadius: 20))
                 .gesture(padGesture)
                 .animation(.easeOut(duration: 0.25), value: touchPoint == nil)
 
-            HStack(spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 120 : 54), spacing: 8)], spacing: 8) {
                 mouseButton("Click", icon: "hand.tap", action: "click", button: "left")
                 mouseButton("Right", icon: "cursorarrow.click", action: "click", button: "right")
                 mouseButton("Double", icon: "cursorarrow.click.2", action: "double_click", button: "left")
@@ -138,17 +140,16 @@ struct TrackpadView: View {
             airMouseButton
         }
         .padding(20)
-        .glassCard()
+        .bridgeSurface()
         .onDisappear { airMouse.stop() }
     }
 
     private var airMouseButton: some View {
         HStack(spacing: 8) {
             Image(systemName: airMouse.isActive ? "gyroscope" : "cursorarrow.motionlines")
-                .symbolEffect(.pulse, options: .repeating, value: airMouse.isActive)
-            Text(airMouse.isActive ? "Air mouse active — tilt to move" : "Hold for air mouse")
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .symbolEffect(.pulse, options: .repeating, isActive: airMouse.isActive && !reduceMotion)
+            Text(airMouse.isActive ? "Tilt to move" : "Hold for air mouse")
+                .multilineTextAlignment(.center)
         }
         .font(.subheadline.weight(.semibold))
         .frame(maxWidth: .infinity)
@@ -226,17 +227,16 @@ struct TrackpadView: View {
         } label: {
             VStack(spacing: 6) {
                 Image(systemName: icon)
-                    .symbolEffect(.bounce, value: pressedButton == title)
+                    .symbolEffect(.bounce, value: !reduceMotion && pressedButton == title)
                 Text(title)
                     .font(.caption2.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                    .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.bordered)
         .buttonBorderShape(.roundedRectangle(radius: 14))
         .tint(pressedButton == title ? accent : palette.textPrimary)
     }
@@ -258,7 +258,7 @@ struct TrackpadView: View {
         guard airMouse.isActive else { return }
         airMouse.stop()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        onStatus("Air mouse off", true)
+        onStatus("Air mouse off", false)
     }
 
     private func sendControl(
@@ -267,7 +267,7 @@ struct TrackpadView: View {
         dy: Int = 0,
         button: String = "left"
     ) {
-        guard let profile = profiles.active, !profile.host.isEmpty else {
+        guard let profile = profiles.active, profile.transport == .network, !profile.host.isEmpty else {
             onStatus("Configure a host first", true)
             return
         }

@@ -15,8 +15,18 @@ object ProfileManager {
         val name: String,
         val host: String,
         val port: Int,
-        val token: String
-    )
+        val token: String,
+        val bluetooth: Boolean = false
+    ) {
+        val configured get() = if (bluetooth) token.isNotBlank() else host.isNotBlank() && port in 1..65535
+        val route get() = when {
+            bluetooth -> "Bluetooth"
+            Pairing.isTailscale(host) -> "Tailscale"
+            host.endsWith(".ts.net", ignoreCase = true) -> "Tailscale"
+            else -> "Wi-Fi"
+        }
+        val label get() = if (configured) "$name · $route" else name
+    }
 
     private const val PREFS_NAME = "bridge_profiles"
     private const val KEY_PROFILES = "profiles_json"
@@ -37,7 +47,8 @@ object ProfileManager {
                     name = name,
                     host = obj.optString("host", ""),
                     port = obj.optInt("port", 9877),
-                    token = obj.optString("token", "")
+                    token = obj.optString("token", ""),
+                    bluetooth = obj.optBoolean("bluetooth", false)
                 )
             }
         } catch (_: Exception) {
@@ -65,9 +76,27 @@ object ProfileManager {
                 put("host", p.host)
                 put("port", p.port)
                 put("token", p.token)
+                put("bluetooth", p.bluetooth)
             })
         }
         prefs(ctx).edit().putString(KEY_PROFILES, arr.toString()).apply()
+    }
+
+    /** QR, paste and incoming links all update exactly one route. */
+    fun pair(ctx: Context, link: Pairing.Parsed) {
+        val profile = Profile(Pairing.labelFor(link.host, link.name), link.host, link.port, link.token, link.bluetooth)
+        val all = getAll(ctx)
+        val existing = all.indexOfFirst {
+            it.bluetooth == link.bluetooth && if (link.bluetooth) it.name == profile.name
+            else it.host == link.host && it.port == link.port
+        }
+        val index = if (existing >= 0) existing else getActiveIndex(ctx).takeIf {
+            !link.bluetooth && all.getOrNull(it)?.configured == false
+        } ?: -1
+        if (index < 0) add(ctx, profile) else {
+            update(ctx, index, profile.copy(name = all[index].name))
+            setActiveIndex(ctx, index)
+        }
     }
 
     fun add(ctx: Context, profile: Profile) {

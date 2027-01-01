@@ -1,303 +1,268 @@
 import SwiftUI
-import UIKit
 import WhisperBridgeCore
+
+/// A window keeps its unsent text through navigation and folding, in memory only.
+@MainActor
+final class Draft: ObservableObject {
+    @Published var text = ""
+    @Published var enterAfter = false
+    @Published var sending = false
+    @Published var result: BridgeClient.Result?
+
+    func send(to profile: Profile, mode: String) async {
+        let key = BridgeClient.keyNames[mode] != nil
+        let payload = key ? "" : text
+        guard profile.isConfigured, !sending,
+              key || !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        sending = true
+        result = nil
+        defer { sending = false }
+        let enter = mode == "type" && enterAfter
+        let response: BridgeClient.Result
+        if profile.transport == .bluetooth {
+            response = await BluetoothBridge.shared.send(
+                text: payload, mode: mode, enterAfter: enter, token: profile.token)
+        } else {
+            response = await BridgeClient.live.sendText(
+                host: profile.host, port: profile.port, text: payload, mode: mode,
+                token: profile.token, enterAfter: enter)
+        }
+        // Typing the next sentence while the receiver replies must never erase it.
+        if response.ok, mode == "type", text == payload { text = "" }
+        result = .init(ok: response.ok, message: "\(profile.displayName) · \(response.message)")
+    }
+}
 
 struct ComposeView: View {
     @EnvironmentObject private var profiles: ProfileStore
     @EnvironmentObject private var theme: ThemeStore
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject var draft: Draft
     @Binding var showSettings: Bool
+    @State private var scanning = false
+    @State private var wide = false
+    @FocusState private var editing: Bool
+    @ObservedObject private var link = BluetoothBridge.shared
 
-    @State private var text = ""
-    @State private var enterAfter = false
-    @State private var message = ""
-    @State private var messageIsError = false
-    @State private var sending = false
-    @State private var showAdd = false
-    @State private var addName = ""
-    @State private var sentPulse = false
-    @FocusState private var textFocused: Bool
-    @Namespace private var chipGlass
-
-    private var palette: AppPalette { AppPalette.palette(for: theme.mode) }
+    private var colors: AppPalette { .palette(for: theme.mode) }
     private var accent: Color { Color(hex: theme.accentHex) }
     private var active: Profile? { profiles.active }
-    private var configured: Bool { active?.host.isEmpty == false }
+    private var paired: Bool { active?.isConfigured == true }
+    private var network: Bool { paired && active?.transport == .network }
+    private var twoColumns: Bool { wide && network && !type.isAccessibilitySize }
 
     var body: some View {
-        ZStack {
-            AmbientBackground(palette: palette, accent: accent)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    header
-                    profileChips
-                    composeCard
-                    TrackpadView { text, isError in
-                        withAnimation(Motion.tap) {
-                            message = text
-                            messageIsError = isError
-                        }
-                    }
-                }
-                .padding(24)
-                .frame(maxWidth: 880)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollDismissesKeyboard(.interactively)
+        ScrollView {
+            panels
         }
-        .alert("New Computer", isPresented: $showAdd) {
-            TextField("Name (e.g. Mac Studio)", text: $addName)
-            Button("Add") {
-                let name = addName.trimmingCharacters(in: .whitespacesAndNewlines)
-                withAnimation(Motion.pop) {
-                    profiles.add(name: name.isEmpty ? "MacBook Pro" : name)
-                }
-                addName = ""
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 730 } action: { wide = $0 }
+        .scrollDismissesKeyboard(.interactively)
+        .background(AmbientBackground(palette: colors, accent: accent))
+        .foregroundStyle(colors.textPrimary)
+        .navigationTitle("Whisper Bridge")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if paired { Button("Scan QR", systemImage: "qrcode.viewfinder") { scanning = true }.disabled(draft.sending) }
+                Button("Settings", systemImage: "gearshape") { showSettings = true }.disabled(draft.sending)
             }
-            Button("Cancel", role: .cancel) {
-                addName = ""
-            }
-        } message: {
-            Text("You'll set its host and token in Settings.")
-        }
-    }
-
-    // MARK: - Sections
-
-    private var header: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hex: "#4C8DFF"), Color(hex: "#34C77B"), Color(hex: "#F2C14E")],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .symbolEffect(.pulse, options: .repeating.speed(0.5), value: sending)
-            }
-            .frame(width: 46, height: 46)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Whisper Bridge")
-                    .font(.title2.bold())
-                    .foregroundStyle(palette.textPrimary)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(configured ? accent : palette.statusIdle)
-                        .frame(width: 7, height: 7)
-                        .symbolEffect(.pulse, options: .repeating, value: !configured)
-                    Text(statusText)
-                        .font(.subheadline)
-                        .foregroundStyle(configured ? accent : palette.textSecondary)
-                        .contentTransition(.opacity)
-                }
-            }
-            Spacer()
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.title3)
-                    .frame(width: 46, height: 46)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .tint(palette.textSecondary)
-        }
-    }
-
-    private var statusText: String {
-        guard let active, configured else { return "Not connected" }
-        return "\(active.name) · \(active.host)"
-    }
-
-    private var profileChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 12) {
-                    ForEach(Array(profiles.profiles.enumerated()), id: \.element.id) { index, profile in
-                        let isActive = profiles.activeIndex == index
-                        Button {
-                            withAnimation(Motion.tap) {
-                                profiles.setActive(index)
-                            }
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        } label: {
-                            Text(profile.name)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(isActive ? accent : palette.textPrimary)
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 11)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(
-                            (isActive ? Glass.regular.tint(accent.opacity(0.35)) : .regular).interactive(),
-                            in: Capsule()
-                        )
-                        .glassEffectID(profile.id, in: chipGlass)
-                        .scaleEffect(isActive ? 1.04 : 1.0)
-                    }
-                    Button {
-                        showAdd = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(accent)
-                            .frame(width: 40, height: 40)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: Circle())
-                    .glassEffectID("add", in: chipGlass)
-                }
-                // Room for the active chip's 1.04x pop on both ends so the
-                // first pill never gets clipped by the scroll view edge.
-                .padding(.vertical, 3)
-                .padding(.horizontal, 6)
-            }
-        }
-    }
-
-    private var composeCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("COMPOSE")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(palette.textTertiary)
+            ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Toggle("Enter after", isOn: $enterAfter)
-                    .font(.caption)
-                    .tint(accent)
-            }
-
-            TextField("Type or dictate…", text: $text, axis: .vertical)
-                .lineLimit(3...8)
-                .focused($textFocused)
-                .textFieldStyle(.plain)
-                .font(.body)
-                .padding(16)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-            HStack(spacing: 12) {
-                sendButton
-                actionButton("Enter", icon: "return") {
-                    send(mode: "enter")
-                }
-                actionButton("Copy", icon: "doc.on.clipboard") {
-                    send(mode: "clipboard")
-                }
-            }
-
-            if !message.isEmpty {
-                Label(
-                    message,
-                    systemImage: messageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
-                )
-                .font(.footnote)
-                .foregroundStyle(messageIsError ? .red : accent)
-                .symbolEffect(.bounce, value: message)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                Button("Done") { editing = false }
             }
         }
-        .padding(20)
-        .glassCard()
+        .sheet(isPresented: $scanning) {
+            ScanView { link in
+                scanning = false
+                profiles.applyPairing(link)
+            }
+        }
+        .onChange(of: active, initial: true) {
+            draft.result = nil
+            syncBluetooth()
+        }
+        .onChange(of: showSettings) { if !showSettings { syncBluetooth() } }
+        .onChange(of: scenePhase) { if scenePhase == .active { syncBluetooth() } }
     }
 
-    private var sendButton: some View {
-        Button {
-            send(mode: "type")
+    private var panels: some View {
+        let layout = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+            : AnyLayout(VStackLayout(spacing: 18))
+        return layout {
+            VStack(alignment: .leading, spacing: 16) {
+                if !paired { setup }
+                composer
+                if let result = draft.result {
+                    Label(result.message, systemImage: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(result.ok ? colors.textPrimary : Color.red)
+                        .accessibilityIdentifier("deliveryResult")
+                }
+                if active?.transport == .bluetooth {
+                    Label("Use Wi-Fi or Tailscale for the trackpad and air mouse.", systemImage: "cursorarrow")
+                        .font(.footnote)
+                        .foregroundStyle(colors.textSecondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if network {
+                TrackpadView { message, error in draft.result = .init(ok: !error, message: message) }
+                    .id(active?.id)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, twoColumns ? 24 : 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: twoColumns ? 1120 : 600)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func syncBluetooth() {
+        if let active, active.transport == .bluetooth, paired { link.warmUp(token: active.token) }
+        else { link.stop() }
+    }
+
+    private var setup: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Pair a computer", systemImage: "desktopcomputer")
+                .font(.title2.bold())
+            Text("Open Whisper Bridge on your computer and choose Wi-Fi, Tailscale or Bluetooth. Scan its code here.")
+                .font(.body).foregroundStyle(colors.textSecondary)
+            Button { scanning = true } label: {
+                Label("Scan QR", systemImage: "qrcode.viewfinder")
+                    .foregroundStyle(accent.readableInk)
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(accent)
+            Button("Enter details or paste a link") { showSettings = true }
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .padding(18)
+        .bridgeSurface()
+    }
+
+    private func routeIcon(_ profile: Profile) -> String {
+        if profile.transport == .bluetooth { return "antenna.radiowaves.left.and.right" }
+        return Pairing.isTailscale(profile.host) ? "network" : "wifi"
+    }
+
+    private func destination(_ profile: Profile) -> some View {
+        Menu {
+            ForEach(profiles.profiles) { other in
+                Button {
+                    if let index = profiles.profiles.firstIndex(where: { $0.id == other.id }) {
+                        profiles.setActive(index)
+                    }
+                } label: {
+                    Label("\(other.displayName) · \(other.route)",
+                          systemImage: profile.id == other.id ? "checkmark" : routeIcon(other))
+                    if other.transport == .network { Text(other.host) }
+                }
+            }
+            Divider()
+            Button("Scan QR", systemImage: "qrcode.viewfinder") { scanning = true }
+            Button("Connection settings", systemImage: "slider.horizontal.3") { showSettings = true }
         } label: {
-            HStack(spacing: 8) {
-                if sending {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: sentPulse ? "checkmark" : "keyboard")
-                        .contentTransition(.symbolEffect(.replace))
+            HStack(spacing: 12) {
+                Image(systemName: routeIcon(profile))
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 44, height: 44)
+                    .background(accent.opacity(0.15), in: Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(profile.displayName).font(.headline)
+                    Text(profile.transport == .network ? "\(profile.route) · \(profile.host)" : "Bluetooth · \(link.status)")
+                        .font(.subheadline).foregroundStyle(colors.textSecondary)
                 }
-                Text(sentPulse ? "Sent" : "Type")
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").font(.caption.bold())
             }
-            .font(.subheadline.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .multilineTextAlignment(.leading)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.roundedRectangle(radius: 16))
-        .tint(accent)
-        .disabled(sending)
-        .sensoryFeedback(.success, trigger: sentPulse)
+        .buttonStyle(.plain)
+        .disabled(draft.sending)
+        .accessibilityHint("Choose a computer or change its connection")
     }
 
-    private func actionButton(
-        _ title: String,
-        icon: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let active, paired {
+                destination(active)
+                Divider()
+            }
+            HStack {
+                Text("Draft").font(.headline)
+                Spacer()
+                if !draft.text.isEmpty {
+                    Text("\(draft.text.count) characters")
+                        .font(.footnote.monospacedDigit()).foregroundStyle(colors.textSecondary)
+                }
+            }
+            TextField("Draft", text: $draft.text, prompt: Text("Type or dictate…").foregroundStyle(colors.textSecondary), axis: .vertical)
+                .accessibilityLabel("Draft")
+                .accessibilityIdentifier("draft")
+                .lineLimit(4...10)
+                .focused($editing)
+                .textFieldStyle(.plain)
+                .padding(14)
+                .background(colors.input, in: .rect(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(editing ? accent : colors.border, lineWidth: 1))
+            if paired {
+                Toggle("Press Enter after sending", isOn: $draft.enterAfter)
+                    .font(.subheadline).frame(minHeight: 44).disabled(draft.sending)
+                let actions = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+                GlassEffectContainer(spacing: 8) {
+                    VStack(spacing: 12) {
+                        actions {
+                            Button { send("type") } label: {
+                                HStack {
+                                    if draft.sending { ProgressView() }
+                                    else { Label("Send", systemImage: "arrow.up.circle.fill").foregroundStyle(accent.readableInk) }
+                                }
+                                .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .tint(accent)
+                            .keyboardShortcut(.return, modifiers: .command)
+                            Button { send("clipboard") } label: {
+                                Label("Copy", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.glass)
+                            .accessibilityLabel("Copy to computer clipboard")
+                        }
+                        .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        actions {
+                            key("Tab", "arrow.right.to.line", "tab")
+                            key("Backspace", "delete.left", "backspace")
+                            key("Enter", "return", "enter")
+                        }
+                    }
+                    .disabled(draft.sending)
+                }
+            }
+        }
+        .padding(18)
+        .bridgeSurface()
+        .sensoryFeedback(.success, trigger: draft.result?.ok) { _, new in new == true }
+    }
+
+    private func key(_ title: String, _ icon: String, _ mode: String) -> some View {
+        Button { send(mode) } label: {
+            VStack(spacing: 5) {
                 Image(systemName: icon)
-                Text(title)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .font(.subheadline.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                Text(title).font(.caption.weight(.medium))
+            }.frame(maxWidth: .infinity, minHeight: 44)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 16))
-        .tint(palette.textPrimary)
-        .disabled(sending)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: 14))
+        .accessibilityLabel(title)
     }
 
-    // MARK: - Actions
-
-    private func send(mode: String) {
-        guard let active, !active.host.isEmpty else {
-            withAnimation(Motion.tap) {
-                message = "Configure the connection in Settings"
-                messageIsError = true
-            }
-            return
-        }
-        if mode != "enter" && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            withAnimation(Motion.tap) {
-                message = "Nothing to send"
-                messageIsError = true
-            }
-            return
-        }
-        sending = true
-        let payload = mode == "enter" ? "" : text
-        Task {
-            let result = await BridgeClient.live.sendText(
-                host: active.host,
-                port: active.port,
-                text: payload,
-                mode: mode,
-                token: active.token,
-                enterAfter: enterAfter
-            )
-            withAnimation(Motion.tap) {
-                message = result.message
-                messageIsError = !result.ok
-                sending = false
-            }
-            if result.ok {
-                if mode == "type" { text = "" }
-                sentPulse = true
-                try? await Task.sleep(for: .seconds(1.4))
-                sentPulse = false
-            }
-        }
+    private func send(_ mode: String) {
+        guard let active else { return }
+        Task { await draft.send(to: active, mode: mode) }
     }
 }

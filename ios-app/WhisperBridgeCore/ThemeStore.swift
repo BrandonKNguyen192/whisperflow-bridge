@@ -36,12 +36,16 @@ public final class ThemeStore: ObservableObject {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.mode = ThemeMode(rawValue: defaults.string(forKey: Keys.mode) ?? "") ?? .genie
-        self.accentHex = defaults.string(forKey: Keys.accent) ?? Self.defaultAccent
+        let initialMode = ThemeMode(rawValue: defaults.string(forKey: Keys.mode) ?? "") ?? .genie
+        self.mode = initialMode
+        self.accentHex = defaults.string(forKey: Keys.accent) ?? (initialMode == .genie ? "#D9B36A" : Self.defaultAccent)
     }
 
     public func setMode(_ mode: ThemeMode) {
         self.mode = mode
+        if defaults.string(forKey: Keys.accent) == nil {
+            accentHex = mode == .genie ? "#D9B36A" : Self.defaultAccent
+        }
         defaults.set(mode.rawValue, forKey: Keys.mode)
     }
 

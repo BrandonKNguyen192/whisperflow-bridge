@@ -7,17 +7,21 @@ public enum Pairing {
         public let port: Int
         public let token: String
         public let name: String
+        /// Network links remain compatible with receivers that predate Bluetooth.
+        public let transport: Transport
 
-        public init(host: String, port: Int, token: String, name: String = "") {
+        public init(host: String, port: Int, token: String, name: String = "", transport: Transport = .network) {
             self.host = host
             self.port = port
             self.token = token
             self.name = name
+            self.transport = transport
         }
     }
 
     /// True for the Tailscale CGNAT range 100.64.0.0/10.
     public static func isTailscale(_ host: String) -> Bool {
+        if host.lowercased().hasSuffix(".ts.net") { return true }
         let parts = host.split(separator: ".")
         guard parts.count == 4,
               let a = Int(parts[0]),
@@ -46,6 +50,19 @@ public enum Pairing {
             }
             switch scheme {
             case "whisperbridge":
+                guard url.host?.lowercased() == "pair" else { return nil }
+                if let raw = item("port"), !(1...65535).contains(Int(raw) ?? 0) { return nil }
+                if item("transport")?.lowercased() == "bluetooth" {
+                    guard let token = item("token"), !token.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+                    // Bluetooth needs no host; it finds the Mac by its service UUID.
+                    return Parsed(
+                        host: item("host")?.trimmingCharacters(in: .whitespaces) ?? "",
+                        port: item("port").flatMap(Int.init) ?? 9877,
+                        token: token,
+                        name: item("name") ?? "",
+                        transport: .bluetooth
+                    )
+                }
                 guard let host = item("host")?.trimmingCharacters(in: .whitespaces),
                       !host.isEmpty else { return nil }
                 return Parsed(
