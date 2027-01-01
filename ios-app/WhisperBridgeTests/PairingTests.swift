@@ -22,6 +22,7 @@ final class PairingTests: XCTestCase {
 
     func testTailscaleDetectionAndLabels() {
         XCTAssertTrue(Pairing.isTailscale("100.105.11.31"))
+        XCTAssertTrue(Pairing.isTailscale("air.example.ts.net"))
         XCTAssertFalse(Pairing.isTailscale("192.168.1.5"))
         XCTAssertEqual(Pairing.label(for: "100.105.11.31"), "Tailscale")
         XCTAssertEqual(Pairing.label(for: "192.168.1.5"), "MacBook Pro")

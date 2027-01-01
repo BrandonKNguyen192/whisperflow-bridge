@@ -402,7 +402,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(18.dp(), 0, 18.dp(), 0)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                    42.dp()
+                    48.dp()
                 ).apply { marginEnd = 8.dp() }
                 cornerRadius = 9999
                 setOnClickListener {

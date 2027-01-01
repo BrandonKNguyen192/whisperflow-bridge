@@ -43,6 +43,8 @@ public final class BluetoothBridge: NSObject, ObservableObject {
     private var readyToSendWaiter: CheckedContinuation<Bool, Never>?
     private var ackWaiters: [UInt16: CheckedContinuation<BLEAck?, Never>] = [:]
     private var busy = false
+    private var linkDeadline: Task<Void, Never>?
+    private var readyDeadline: Task<Void, Never>?
 
     private let serviceUUID = CBUUID(string: BLEProtocol.serviceUUID)
     private let defaults = UserDefaults.standard
@@ -125,8 +127,8 @@ public final class BluetoothBridge: NSObject, ObservableObject {
             setStatus("Waiting for the Mac…", connected: false, waiting: true)
             let linked: Bool = await withCheckedContinuation { cont in
                 linkWaiters.append(cont)
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(20))
+                linkDeadline = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .seconds(20)) } catch { return }
                     self?.finishLinkWait(false)
                 }
             }
@@ -135,14 +137,14 @@ public final class BluetoothBridge: NSObject, ObservableObject {
                 setStatus("Waiting for the Mac…", connected: false, waiting: false)
                 note("\(message.kind): Mac never connected within 20 s")
                 return .init(ok: false, message:
-                    "The Mac hasn't connected. open Whisper Bridge on the Mac and enable Bluetooth")
+                    "Open Whisper Bridge on the Mac and enable Bluetooth.")
             }
         }
         guard let manager, let messageChar, let central = subscriber, let key else {
             return .init(ok: false, message: "Mac receiver not connected")
         }
         if pairingMismatch {
-            return .init(ok: false, message: "This Mac's pairing doesn't match. on the Mac open Pair over Bluetooth… and scan the QR again")
+            return .init(ok: false, message: "Pairing mismatch. Choose Pair over Bluetooth on the Mac and scan the code again.")
         }
 
         guard let json = try? JSONEncoder().encode(message),
@@ -165,14 +167,14 @@ public final class BluetoothBridge: NSObject, ObservableObject {
                 // Transmit queue full: wait for peripheralManagerIsReady.
                 let ready: Bool = await withCheckedContinuation { cont in
                     readyToSendWaiter = cont
-                    Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(5))
+                    readyDeadline = Task { @MainActor [weak self] in
+                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
                         self?.resumeReadyToSend(false)
                     }
                 }
-                guard ready, subscriber != nil else {
+                guard ready, subscriber?.identifier == central.identifier, self.manager === manager else {
                     note("\(message.kind) \(id): link dropped while sending")
-                    return .init(ok: false, message: "Bluetooth link dropped while sending. try again")
+                    return .init(ok: false, message: "The Bluetooth connection dropped. Check the Mac before resending.")
                 }
             }
         }
@@ -186,7 +188,7 @@ public final class BluetoothBridge: NSObject, ObservableObject {
         }
         guard let ack else {
             note("\(message.kind) \(id): no ack within 15 s")
-            return .init(ok: false, message: "No answer from the Mac receiver. update it to the latest build")
+            return .init(ok: false, message: "No reply from the Mac. Check it before resending.")
         }
         note("\(message.kind) \(id): ack ok=\(ack.ok)")
         return ack.ok ? .init(ok: true, message: success(ack)) : .init(ok: false, message: ack.message)
@@ -231,12 +233,16 @@ public final class BluetoothBridge: NSObject, ObservableObject {
     }
 
     private func finishLinkWait(_ ok: Bool) {
+        linkDeadline?.cancel()
+        linkDeadline = nil
         let waiters = linkWaiters
         linkWaiters.removeAll()
         waiters.forEach { $0.resume(returning: ok) }
     }
 
     private func resumeReadyToSend(_ ok: Bool) {
+        readyDeadline?.cancel()
+        readyDeadline = nil
         readyToSendWaiter?.resume(returning: ok)
         readyToSendWaiter = nil
     }

@@ -87,35 +87,35 @@ struct ComposeView: View {
     }
 
     private var panels: some View {
-            let layout = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
-                : AnyLayout(VStackLayout(spacing: 18))
-            return layout {
-                VStack(alignment: .leading, spacing: 16) {
-                    if !paired { setup }
-                    composer
-                    if let result = draft.result {
-                        Label(result.message, systemImage: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .font(.callout)
-                            .foregroundStyle(result.ok ? colors.textPrimary : Color.red)
-                            .accessibilityIdentifier("deliveryResult")
-                    }
-                    if active?.transport == .bluetooth {
-                        Label("Use Wi-Fi or Tailscale for the trackpad and air mouse.", systemImage: "cursorarrow")
-                            .font(.footnote)
-                            .foregroundStyle(colors.textSecondary)
-                    }
+        let layout = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+            : AnyLayout(VStackLayout(spacing: 18))
+        return layout {
+            VStack(alignment: .leading, spacing: 16) {
+                if !paired { setup }
+                composer
+                if let result = draft.result {
+                    Label(result.message, systemImage: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(result.ok ? colors.textPrimary : Color.red)
+                        .accessibilityIdentifier("deliveryResult")
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if network {
-                    TrackpadView { message, error in draft.result = .init(ok: !error, message: message) }
-                        .id(active?.id)
-                        .frame(maxWidth: .infinity)
+                if active?.transport == .bluetooth {
+                    Label("Use Wi-Fi or Tailscale for the trackpad and air mouse.", systemImage: "cursorarrow")
+                        .font(.footnote)
+                        .foregroundStyle(colors.textSecondary)
                 }
             }
-            .padding(.horizontal, twoColumns ? 24 : 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: twoColumns ? 1120 : 600)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if network {
+                TrackpadView { message, error in draft.result = .init(ok: !error, message: message) }
+                    .id(active?.id)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, twoColumns ? 24 : 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: twoColumns ? 1120 : 600)
+        .frame(maxWidth: .infinity)
     }
 
     private func syncBluetooth() {

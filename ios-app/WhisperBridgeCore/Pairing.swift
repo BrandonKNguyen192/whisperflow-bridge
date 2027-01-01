@@ -7,8 +7,7 @@ public enum Pairing {
         public let port: Int
         public let token: String
         public let name: String
-        /// `transport=bluetooth` links come from the Mac's WhisperBridge Bluetooth
-        /// helper; links without it (the receiver's QR) stay network profiles.
+        /// Network links remain compatible with receivers that predate Bluetooth.
         public let transport: Transport
 
         public init(host: String, port: Int, token: String, name: String = "", transport: Transport = .network) {
@@ -22,6 +21,7 @@ public enum Pairing {
 
     /// True for the Tailscale CGNAT range 100.64.0.0/10.
     public static func isTailscale(_ host: String) -> Bool {
+        if host.lowercased().hasSuffix(".ts.net") { return true }
         let parts = host.split(separator: ".")
         guard parts.count == 4,
               let a = Int(parts[0]),
